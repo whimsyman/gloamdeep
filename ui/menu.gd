@@ -1,4 +1,4 @@
-extends "res://ui/journal.gd"
+extends "res://ui/saves.gd"
 
 var story_index=0
 var recalled=-1
@@ -9,6 +9,7 @@ var code=""
 
 func render():
 	dirty=false
+	cancel_grab()
 	first_button=null
 	preview=null
 	title_buttons.clear()
@@ -24,6 +25,7 @@ func render():
 		return
 	match page:
 		"title": title()
+		"slots","replace_slot": save_slots()
 		"chest": chest_view()
 		"echo","recall": echo(page=="recall")
 		"vault": vault()
@@ -47,7 +49,7 @@ func title():
 	line(454,242,86)
 	text("T H E    H O L L O W    K I N G",169,219,280,45,17,GOLD,SERIF,1)
 	var actions=[["New Game","play",app.new_game.bind(false)],["Multiplayer","party",app.show_page.bind("online")],["Chronicle","book",app.show_page.bind("codex")],["Settings","gear",app.show_page.bind("settings")],["Quit","door",app.quit]]
-	if app.can_continue(): actions.push_front(["Continue","continue",app.resume_save])
+	if app.can_continue(): actions.push_front(["Load Game","continue",app.load_game])
 	for i in actions.size():
 		var row=actions[i]
 		var b=btn("",92,title_y()+i*57,332,50,row[2])
@@ -58,7 +60,7 @@ func title():
 		b.mouse_entered.connect(highlight.bind(i))
 		b.focus_entered.connect(highlight.bind(i))
 	highlight(0)
-	text("G L O A M D E E P     /     2 . 0 . 1",26,666,330,35,14,Color("baa68d"),BODY)
+	text("G L O A M D E E P     /     2 . 1 . 0",26,666,330,35,14,Color("baa68d"),BODY)
 	if app.best>0: text("DEEPEST FLOOR    %02d"%app.best,935,663,300,32,16,GOLD,SERIF,2)
 
 func highlight(i):
@@ -76,6 +78,7 @@ func creator():
 	line(129,116,1020)
 	box(129,142,336,321,INK,BRASS,1)
 	var backdrop=Control.new()
+	backdrop.mouse_filter=MOUSE_FILTER_IGNORE
 	place(backdrop,129,142,336,321)
 	backdrop.draw.connect(func():
 		for j in 29:
@@ -112,8 +115,8 @@ func creator():
 		text("World seed",500,546,120,44,20,PALE)
 		var seed_field=field(app.seed_text,630,546,519,22,"Random each run")
 		seed_field.text_changed.connect(func(n): app.seed_text=n)
-	if app.mode=="host" and app.can_host_save():
-		text("Starting this party replaces your saved co-op expedition.",494,591,665,26,17,RED)
+	if app.mode!="join":
+		text("SAVE SLOT  %02d"%app.slot,497,592,652,23,15,GOLD,SERIF,2)
 	line(127,619,1022)
 	btn("Back",129,631,168,44,app.back,false,19,"",SERIF)
 	text(Catalog.item(hero.worn.weapon).name+"    /    "+str(R.hp(hero))+" HP    /    "+str(R.mp(hero))+" MP",315,633,487,40,20,PALE,BODY,1)
@@ -130,7 +133,7 @@ func party_page(page):
 	if page=="online":
 		text(app.host_summary() if app.can_host_save() else "Bring up to three companions into the deep.",299,209,682,47,22,PALE,BODY,1)
 		if app.can_host_save():
-			btn("Resume party",330,266,303,54,app.resume_party,true,22)
+			btn("Resume party",330,266,303,54,app.load_game.bind(true),true,22)
 			btn("New party",649,266,302,54,app.new_game.bind(true))
 		else: btn("Host a party",330,266,620,54,app.new_game.bind(true),true,22)
 		text("JOIN WITH A CODE",330,336,555,36,17,GOLD,SERIF)
@@ -173,7 +176,7 @@ func pause_menu(page):
 	text("Expedition" if online else "Paused",396,114,488,78,54,IVORY,HEAD,1)
 	line(430,208,420)
 	if online: btn(app.room.code+"    •    Copy",453,223,374,46,copy_code)
-	else: text("World seed    "+str(app.run.run_seed),421,224,438,45,21,PALE,BODY,1)
+	else: text("Slot %02d     /     World seed    "%app.slot+str(app.run.run_seed),421,224,438,45,21,PALE,BODY,1)
 	nav("Resume",453,287,374,53,"play",true,23)
 	nav("Adventurer’s journal",453,351,374,53,"journal")
 	nav("Settings",453,415,374,53,"settings")
@@ -277,24 +280,49 @@ func chest_view():
 		return
 	var o=r.objects[chest_idx]
 	var items=o.get("contents",[])
-	frame(174,106,932,510)
-	text("Hidden reliquary" if o.get("secret",false) else "Ironbound chest",221,131,827,62,44,IVORY,HEAD)
-	text("PACK    %d / 24"%r.h.items.size(),821,145,238,36,18,GOLD,SERIF,2)
-	line(221,202,837)
-	for i in items.size():
-		if items[i]<0: continue
-		var it=Catalog.item(items[i])
-		var b=btn("",221,223+i*87,835,78,r.action.bind("chest",chest_idx*10+i))
-		thumbnail(it,6,5,68,b)
-		text(it.name,87,5,483,36,25,IVORY,HEAD,0,false,b)
-		text(it.info,87,40,595,26,18,PALE,BODY,0,false,b)
-		text("Take   ›",685,18,124,40,19,GOLD,SERIF,2,false,b)
-	if o.used: text("Nothing remains.",224,268,828,96,29,PALE,HEAD,1)
-	elif items.is_empty(): text("Opening…",224,265,828,96,26,PALE,HEAD,1)
-	line(221,501,837)
-	btn("Close",221,529,160,49,app.back)
-	text("%d gold"%o.get("coins",0),404,530,336,44,22,GOLD,BODY,1)
-	btn("Take all",797,529,259,49,r.action.bind("chest",chest_idx*10+9),true,19,"",SERIF).disabled=o.used
+	var heading_text="Hidden reliquary" if o.get("secret",false) else "Ironbound chest"
+	if o.has("owner_tag"): heading_text=o.owner_tag+"’s pack"
+	frame(78,94,1124,532)
+	text(heading_text,122,121,504,62,43,IVORY,HEAD)
+	text("Your pack",670,121,334,62,41,IVORY,HEAD)
+	text("%d / 24"%r.h.items.size(),977,138,183,36,19,GOLD,SERIF,2)
+	line(122,192,484)
+	line(671,192,487)
+	var actual=[]
+	for index in items.size():
+		if items[index]>=0: actual.append(index)
+	var nameplate=text("Select an item to take it",127,478,474,38,24,IVORY,HEAD)
+	var info=text("",127,514,483,27,18,TEAL)
+	var slots=R.grid(r.h)
+	for j in 24:
+		var x=125+j%6*81
+		var y=211+j/6*65
+		if j<actual.size():
+			var index=actual[j]
+			var it=Catalog.item(items[index])
+			var b=btn("",x,y,75,60,r.action.bind("take_slot",chest_idx*100+index))
+			thumbnail(it,10,1,58,b)
+			b.mouse_entered.connect(describe.bind(nameplate,info,it))
+			b.focus_entered.connect(describe.bind(nameplate,info,it))
+			if j==0: describe(nameplate,info,it)
+		else: box(x,y,75,60,Color("151310"),Color("3b3026"),1)
+		var cell=box(x+546,y,75,60,Color("191612"),Color("44382b"),1)
+		if slots[j]>=0:
+			var it=Catalog.item(r.h.items[slots[j]])
+			thumbnail(it,10,1,58,cell)
+			cell.mouse_filter=MOUSE_FILTER_STOP
+			cell.mouse_entered.connect(describe.bind(nameplate,info,it))
+	if actual.is_empty(): nameplate.text="No gear left" if o.has("contents") else "Opening…"
+	icon("coin",677,487,29)
+	text(str(o.get("coins",0))+" gold"+("    +    supplies" if o.has("supplies") else ""),716,479,425,42,22,GOLD)
+	text("Coins and provisions come with the first item.",676,515,490,28,18,PALE)
+	btn("Close",124,552,168,43,app.back)
+	btn("Take all",879,552,276,43,r.action.bind("chest",chest_idx*10+9),true,18,"",SERIF).disabled=o.used
+	if o.used: app.show_page.call_deferred("play")
+
+func describe(nameplate,info,item):
+	nameplate.text=item.name
+	info.text=item.info
 
 func echo(replay):
 	var r=app.run

@@ -12,7 +12,18 @@ func check():
 	root.add_child(app)
 	await shot("title")
 	app.new_game(false)
+	await shot("slots")
+	app.show_page("create")
 	await shot("create")
+	for color in [1,4]:
+		app.pref.o.palette=color
+		app.pref.o.race=4
+		app.pref.o.job=3
+		app.refresh()
+		await shot("dye"+str(color))
+	app.pref.o.palette=0
+	app.pref.o.race=0
+	app.pref.o.job=0
 	app.show_page("online")
 	await shot("online")
 	for tab in [0,1,2,3,4,5,6]:
@@ -82,10 +93,27 @@ func check():
 	r.hit(r.me,r.mobs[0],500,false)
 	await shot("burst")
 	r.set_physics_process(false)
-	for key in [3,6,9,12,15,17]:
+	for key in [2,3,6,9,12,15,16,17]:
 		r.h.worn.weapon=key
 		r.h.wpn=key/3
 		await shot("held"+str(key))
+		if key==15:
+			r.drawing=true
+			r.pull=.44
+			await shot("bowhalf")
+			r.pull=1.0
+			r.h.draw=r.pull
+			await shot("bowdraw")
+			r.h.draw=0.0
+			r.swing=1.0
+			r.pull=0.0
+			r.drawing=false
+			await shot("release")
+			r.swing=0
+		if key==16:
+			r.pull=1.0
+			await shot("longdraw")
+			r.pull=0.0
 	r.h.worn.weapon=0
 	r.h.wpn=0
 	r.set_physics_process(true)
@@ -102,9 +130,12 @@ func check():
 	r.set_physics_process(false)
 	for s in [0,1,2,3,4,5,6]:
 		r.h.spell=s
+		if not s in r.h.spells: r.h.spells.append(s)
 		r.h.cd=0
-		r.h.mp=90
-		r.pulse=.85
+		r.h.mp=r.R.mp(r.h)
+		r.hazards.clear()
+		r.cast_shape=r.R.SPELLS[s]
+		r.pulse=.98
 		m.pos=r.h.pos+Vector3.FORWARD*3
 		m.hp=m.max
 		m.push=Vector3.ZERO

@@ -2,8 +2,11 @@ extends Node
 
 const R=preload("res://game/rules.gd")
 const Run=preload("res://game/run.gd")
+const Checkpoint=preload("res://net/checkpoint.gd")
+var slot=1
+var loading_slot=false
 var save_path: String:
-	get: return pref.folder+"expedition.gd3"
+	get: return Checkpoint.path(pref.folder,"expedition",slot)
 var pref=preload("res://game/settings.gd").new()
 var room=preload("res://net/room.gd").new()
 var progress=preload("res://net/party_save.gd").new()
@@ -28,6 +31,11 @@ var saved=false
 var pause_on_blur=true
 var handshake=0.0
 var background_online=false
+var _buttons_down={}
+var _suppressed={}
+var _wheel_at=0
+var _wheel_slot=-1
+var _capture_frame=-1
 
 func _ready():
 	add_child(pref)
@@ -59,7 +67,7 @@ func _ready():
 		history.load(pref.folder+"history.cfg")
 		best=history.get_value("story","best",0)
 		loops=history.get_value("story","loops",0)
-		saved=FileAccess.file_exists(save_path)
+		saved=has_solo_save()
 	get_tree().auto_accept_quit=false
 	audio.score(false)
 	show_page("title")
@@ -68,9 +76,12 @@ func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): quit()
 	if what==NOTIFICATION_APPLICATION_FOCUS_IN and background_online:
 		restore_display()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_buttons_down.clear()
+		_suppressed.clear()
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and run:
 		if run.online:
-			save_party()
+			if not background_online: save_party()
 			run.sprint_on=false
 			# Avoid waiting on a hidden window's swap chain while relaying
 			# actions. Physics and the room operate at their normal cadence.
@@ -97,6 +108,13 @@ func _process(dt):
 
 func show_page(page):
 	if screen=="settings": pref.save()
+	if page!=screen:
+		_wheel_slot=-1
+		for code in _buttons_down: _suppressed[code]=true
+		if page=="play":
+			_capture_frame=Engine.get_process_frames()
+			for key in ["Attack","Block"]:
+				if pref.down(key): _suppressed[pref.keys[key]]=true
 	if page=="title":
 		if background_online: restore_display()
 		if run and run.online and screen not in ["victory","fallen","error"]: save_party()
@@ -111,6 +129,7 @@ func show_page(page):
 			run.queue_free()
 			run=null
 			audio.score(false)
+		saved=has_solo_save()
 	if page=="codex": menu.story_index=0
 	screen=page
 	menu.wait_key=""
@@ -129,19 +148,39 @@ func back():
 			room.leave()
 			party.clear()
 			show_page("online")
-		"create": show_page("title" if mode=="solo" else "online")
+		"slots": show_page("title" if mode=="solo" else "online")
+		"replace_slot": show_page("create")
+		"create": show_page("online" if mode=="join" else "slots")
 		"abandon": show_page("pause")
-		"overwrite": show_page("create")
 		"codex","online","victory","fallen","error": show_page("title")
 		_: show_page("play" if run else "title")
+
+func held(action):
+	if screen!="play" or background_online: return false
+	var code=pref.keys[action]
+	if not pref.down(action):
+		_suppressed.erase(code)
+		return false
+	return not _suppressed.has(code)
 
 func _input(e):
 	if not is_inside_tree(): return
 	if screen=="play" and e is InputEventMouseMotion:
+		if _capture_frame==Engine.get_process_frames() or background_online: return
 		run.look(e.screen_relative if e.screen_relative!=Vector2.ZERO else e.relative)
 		return
-	if not (e is InputEventKey or e is InputEventMouseButton) or not e.is_pressed() or e.is_echo(): return
+	if not (e is InputEventKey or e is InputEventMouseButton): return
 	var code=pref.event_code(e)
+	if not e.is_pressed():
+		_buttons_down.erase(code)
+		_suppressed.erase(code)
+		return
+	if e.is_echo(): return
+	if code not in [-4,-5]:
+		if _buttons_down.has(code):
+			if screen=="play": get_viewport().set_input_as_handled()
+			return
+		_buttons_down[code]=true
 	if menu.wait_key!="":
 		get_viewport().set_input_as_handled()
 		if code!=KEY_ESCAPE:
@@ -158,16 +197,25 @@ func _input(e):
 		return
 	if screen=="play":
 		get_viewport().set_input_as_handled()
+		if background_online or _suppressed.has(code): return
 		if code>=KEY_1 and code<=KEY_6:
+			_wheel_slot=-1
 			run.action("equip",code-KEY_1)
 		elif code==-4 or code==-5:
+			var now=Time.get_ticks_msec()
+			if now-_wheel_at<70: return
+			var current=_wheel_slot if _wheel_slot>=0 and now-_wheel_at<350 else run.h.wpn
+			_wheel_at=now
 			for i in range(1,7):
-				var j=posmod(run.h.wpn+i*(1 if code==-5 else -1),6)
-				if run.h.gear[j]>0:
-					run.action("equip",j)
+				var j=posmod(current+i*(1 if code==-5 else -1),6)
+				if R.weapon_in_pack(run.h,j)>=0:
+					if j!=current:
+						_wheel_slot=j
+						run.action("equip",j)
 					break
-		elif pref.keys.has(pref.keys.find_key(code)):
-			run.press(pref.keys.find_key(code))
+		else:
+			var cmd=pref.keys.find_key(code)
+			if cmd and cmd not in ["Sneak","Forward","Back","Left","Right","Block"]: run.press(cmd)
 	elif screen in ["hero","journal","map","pack","relics","outfit","skills","shop","vault","chest"]:
 		var cmd=pref.keys.find_key(code)
 		if cmd in ["Hero","Journal","Map","Pack","Skills","Loadout","Outfit"]:
@@ -177,7 +225,7 @@ func _input(e):
 	elif screen in ["note","chapter","warden"] and code in [KEY_SPACE,KEY_ENTER]:
 		get_viewport().set_input_as_handled()
 		back()
-	elif screen=="title" and code in [KEY_DOWN,KEY_UP,KEY_ENTER]:
+	elif screen=="title" and code in [KEY_DOWN,KEY_UP,KEY_ENTER] and not menu.title_buttons.is_empty():
 		get_viewport().set_input_as_handled()
 		var idx=menu.highlighted
 		if code==KEY_ENTER: menu.title_buttons[idx].get_parent().pressed.emit()
@@ -188,7 +236,30 @@ func _input(e):
 func new_game(multiplayer_game):
 	mode="host" if multiplayer_game else "solo"
 	seed_text=""
-	show_page("create")
+	loading_slot=false
+	show_page("slots")
+
+func load_game(multiplayer_game=false):
+	mode="host" if multiplayer_game else "solo"
+	loading_slot=true
+	show_page("slots")
+
+func slot_info(number):
+	var kind="party_host" if mode=="host" else "expedition"
+	return Checkpoint.describe(Checkpoint.path(pref.folder,kind,number),kind)
+
+func choose_slot(number):
+	if screen!="slots" or number<1 or number>Checkpoint.COUNT: return
+	slot=number
+	progress.slot=slot
+	if not loading_slot: show_page("create")
+	elif mode=="host": resume_party()
+	else: resume_save()
+
+func has_solo_save():
+	for n in range(1,Checkpoint.COUNT+1):
+		if Checkpoint.exists(Checkpoint.path(pref.folder,"expedition",n)): return true
+	return false
 
 func join_game():
 	mode="join"
@@ -228,6 +299,12 @@ func party_ready():
 	return false
 
 func confirm_hero():
+	if mode!="join" and slot_info(slot).exists:
+		show_page("replace_slot")
+		return
+	commit_hero()
+
+func commit_hero():
 	pref.o.name=pref.o.name.strip_edges().left(16)
 	if pref.o.name.is_empty(): pref.o.name="Wren"
 	seed_value=0
@@ -235,8 +312,7 @@ func confirm_hero():
 		seed_value=seed_text.to_int() if seed_text.is_valid_int() else seed_text.hash()
 	pref.save()
 	if mode=="solo":
-		if saved: show_page("overwrite")
-		else: launch()
+		launch()
 		return
 	if not progress.identify():
 		on_error("Unable to open your local co-op profile. Check your save folder.")
@@ -364,8 +440,8 @@ func finish(result):
 		if result=="fallen": loops+=1
 		else: loops=0
 		save_history()
-		if FileAccess.file_exists(save_path): DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
-		saved=false
+		Checkpoint.clear(save_path)
+		saved=has_solo_save()
 	show_page(result)
 	if run.online:
 		progress.finish(run.host)
@@ -377,8 +453,7 @@ func exit_run():
 		if save_run() or pref.testing: show_page("title")
 
 func really_leave():
-	if screen=="overwrite": launch()
-	else: show_page("title")
+	show_page("title")
 
 func quit():
 	if run and not run.online and not run.transition: save_run()
@@ -400,25 +475,19 @@ func save_run():
 	if not run or run.online or pref.testing or run.transition or run.h.hp<=0: return false
 	var data=run.pack()
 	data.seen=run.seen
-	var f=FileAccess.open(save_path+".tmp",FileAccess.WRITE)
-	if f:
-		f.store_var(data)
-		f.flush()
-		var ok=f.get_error()==OK
-		f.close()
-		if ok and DirAccess.rename_absolute(ProjectSettings.globalize_path(save_path+".tmp"),ProjectSettings.globalize_path(save_path))==OK:
-			saved=true
-			best=maxi(best,run.depth)
-			save_history()
-			return true
+	if Checkpoint.write(save_path,"expedition",data):
+		saved=true
+		best=maxi(best,run.depth)
+		save_history()
+		return true
 	hud.tell("Could not write save file")
 	return false
 
 func resume_save():
-	var file=FileAccess.open(save_path,FileAccess.READ)
-	var data=file.get_var(false) if file else null
-	if not data is Dictionary or data.get("version")!=3 or not data.get("actors",{}).has("solo"):
-		on_error("This save could not be read. Start a new expedition to replace it.")
+	var data=Checkpoint.read(save_path,"expedition")
+	if data.is_empty():
+		on_error("This save could not be read. Your other slots are still available.")
 		return
 	mode="solo"
 	launch(data)
+	if data.get("recovered",false): hud.tell("Restored the last good backup   •   Slot %02d"%slot)

@@ -2,6 +2,7 @@ extends SceneTree
 
 const Profile=preload("res://game/settings.gd")
 const R=preload("res://game/rules.gd")
+const Checkpoint=preload("res://net/checkpoint.gd")
 var app
 var limit=0
 var folder="res://.godot/campaign_qa_"+Crypto.new().generate_random_bytes(8).hex_encode()+"/"
@@ -14,7 +15,9 @@ func _initialize():
 
 func _finalize():
 	var path=ProjectSettings.globalize_path(folder)
-	for file in ["preferences.cfg","history.cfg","expedition.gd3","expedition.gd3.tmp"]:
+	for n in range(1,Checkpoint.COUNT+1):
+		Checkpoint.clear(Checkpoint.path(folder,"expedition",n))
+	for file in ["preferences.cfg","history.cfg"]:
 		if FileAccess.file_exists(path+file): DirAccess.remove_absolute(path+file)
 	DirAccess.remove_absolute(path)
 
@@ -72,6 +75,8 @@ func begin():
 	other.queue_free()
 	await click(1024,642)
 	await click(198,310)
+	if not require(app.screen=="slots" and not app.loading_slot,"Choose a new single-player save"): return
+	await click(630,193)
 	if not require(app.screen=="create","Character creator"): return
 	await click(945,424)
 	await click(713,268)
@@ -84,14 +89,16 @@ func begin():
 	await click(664,545)
 	if not require(app.screen=="play","Chapter dismissal"): return
 	var r=app.run
+	if not require(app.slot==1 and app.save_path==folder+"expedition.gd3" and app.slot_info(1).ok,"Legacy save is slot one"): return
 	var key=InputEventKey.new()
 	key.keycode=KEY_X
 	key.pressed=true
 	root.push_input(key,true)
+	root.push_input(key.duplicate(),true)
 	await process_frame
 	key.pressed=false
 	root.push_input(key,true)
-	if not require(not r.h.light, "X toggles the offhand light"): return
+	if not require(not r.h.light, "Repeated key-down only toggles offhand once"): return
 	r.body.position=Vector3(-1.5,0,-1.5)
 	r.h.pos=r.body.position
 	r.action("Use")
@@ -103,13 +110,17 @@ func begin():
 	await process_frame
 	if app.screen=="chest": app.back()
 	if not require(r.objects[0].used and r.h.opened==1,"Open chest"): return
+	if not await input_checks(r): return
 	var items=r.h.items.duplicate()
 	app.show_page("pause")
 	app.exit_run()
 	if not require(app.saved and app.screen=="title","Overwrite autosave on exit"): return
+	if not await other_slots(): return
 	await click(174,299)
+	if not require(app.screen=="slots" and app.loading_slot,"Load menu shows a slot chooser"): return
+	await click(626,194)
 	r=app.run
-	if not require(r and r.objects[0].used and r.h.items==items and not r.h.light,"Reload inventory, offhand, floor and loot state"): return
+	if not require(r and r.objects[0].used and r.h.items==items and r.h.cells[1]==23 and not r.h.light,"Reload inventory layout, offhand, floor and loot state"): return
 	p.o.stories=false
 	for d in range(1,21):
 		if r.depth!=d: quit(1);return
@@ -146,6 +157,7 @@ func begin():
 			r.h.yaw=-PI/2
 			r.h.cd=0.0
 			r.h.mp=50
+			if 3 not in r.h.spells: r.h.spells.append(3)
 			r.h.spell=3
 			r.action("Cast")
 			if not require(boss.hp<boss.max,"Cast on "+r.mob_name(boss)): return
@@ -188,3 +200,88 @@ func begin():
 	await create_timer(.4).timeout
 	print("CAMPAIGN PASS")
 	quit(0)
+
+func input_checks(r):
+	app.show_page("pack")
+	await click(245,243)
+	if not require(app.menu.grab_index==1,"Click to pick up an inventory item"):return false
+	await click(610,459)
+	if not require(r.h.cells[1]==23 and app.menu.grab_index==-1,"Click an empty grid cell to place it"):return false
+	app.show_page("pause")
+	var mouse=InputEventMouseButton.new()
+	mouse.position=Vector2(90,74)
+	mouse.button_index=MOUSE_BUTTON_LEFT
+	mouse.pressed=true
+	Input.parse_input_event(mouse.duplicate())
+	Input.flush_buffered_events()
+	app.show_page("play")
+	await physics_frame
+	await physics_frame
+	var prevented=not app.held("Attack") and r.h.attack==0 and r.swing==0
+	mouse.pressed=false
+	Input.parse_input_event(mouse.duplicate())
+	Input.flush_buffered_events()
+	if not require(prevented,"A held menu click cannot attack after closing the menu"):return false
+	mouse.pressed=true
+	Input.parse_input_event(mouse.duplicate())
+	Input.flush_buffered_events()
+	await physics_frame
+	await physics_frame
+	mouse.pressed=false
+	Input.parse_input_event(mouse.duplicate())
+	Input.flush_buffered_events()
+	if not require(r.h.attack>0,"A fresh gameplay click attacks normally"):return false
+	var old=r.h.wpn
+	var expected=old
+	for step in range(1,7):
+		var family=(old+step)%6
+		if R.weapon_in_pack(r.h,family)>=0:
+			expected=family
+			break
+	mouse.button_index=MOUSE_BUTTON_WHEEL_DOWN
+	mouse.pressed=true
+	root.push_input(mouse,true)
+	root.push_input(mouse.duplicate(),true)
+	if not require(expected!=old and r.h.wpn==expected,"A duplicated scroll impulse cycles exactly one owned weapon"):return false
+	r.action("equip",old)
+	return true
+
+func other_slots():
+	# Re-encode the first expedition exactly like a pre-slot v3 game.
+	var legacy=Checkpoint.read(app.save_path,"expedition")
+	legacy.erase("saved_at")
+	legacy.erase("stamp")
+	var raw=FileAccess.open(folder+"expedition.gd3",FileAccess.WRITE)
+	raw.store_var(legacy)
+	raw.close()
+	if not require(app.slot_info(1).ok and not app.slot_info(1).recovered,"Original v3 file reads directly without a backup"):return false
+	var first=FileAccess.get_sha256(app.save_path)
+	app.new_game(false)
+	await click(652,196)
+	app.confirm_hero()
+	if not require(app.screen=="replace_slot" and not app.run,"Occupied slot requires confirmation"): return false
+	app.back()
+	app.back()
+	if not require(app.screen=="slots" and first==FileAccess.get_sha256(app.save_path),"Cancelling a replacement preserves the original"): return false
+	await click(620,274)
+	app.seed_text="25561"
+	app.confirm_hero()
+	if not require(app.run and app.slot==2 and app.run.run_seed==25561,"Begin an independent second slot"): return false
+	app.show_page("pause")
+	app.exit_run()
+	if not require(app.save_path==folder+"expedition_2.gd3" and FileAccess.file_exists(app.save_path+".bak"),"Previous checkpoint retained as a backup"): return false
+	# Truncate this isolated synthetic file to reproduce an interrupted write.
+	var f=FileAccess.open(folder+"expedition_2.gd3",FileAccess.WRITE)
+	f.store_string("short")
+	f.close()
+	app.load_game()
+	if not require(app.slot_info(2).recovered and app.slot_info(1).ok,"Recognize a damaged save and offer its backup"): return false
+	await click(620,274)
+	if not require(app.run and app.run.run_seed==25561,"Resume slot two from its good checkpoint"): return false
+	app.run.h.hp=0
+	app.run.tick(.05)
+	await process_frame
+	await process_frame
+	if not require(app.screen=="fallen" and app.saved and not app.slot_info(2).exists and app.slot_info(1).ok,"Only the completed slot and its backup retire"): return false
+	app.back()
+	return true

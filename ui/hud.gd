@@ -127,7 +127,7 @@ func gauge(rect:Rect2,value,cap,c,ticks=false):
 
 func bar(y,value,cap,c,s):
 	gauge(Rect2(61,y,215,13),value,cap,c,true)
-	label("%d / %d"%[ceili(maxf(value,0)),cap],63,y+13,207,17,PALE,2)
+	label("%d / %d"%[floori(maxf(value,0)) if s=="mana" else ceili(maxf(value,0)),cap],63,y+13,207,17,PALE,2)
 	sprite(s,30,y-5,23)
 
 func _draw():
@@ -144,6 +144,10 @@ func _draw():
 
 func gameplay(r):
 	var a=r.h
+	if r.immersed>0:
+		draw_rect(Rect2(0,0,1280,720),Color(.04,.24,.32,r.immersed*.24))
+		gauge(Rect2(505,518,270,6),a.breath,18.0,TEAL if a.breath>5 else RED,false)
+		label("Breath   %d s"%ceili(a.breath),480,509,320,19,PALE,1)
 	if a.hurt>0 and p.o.flash:
 		draw_rect(Rect2(0,0,1280,720),Color(.82,.05,.015,a.hurt*.24))
 	overhead(r,a)
@@ -237,6 +241,9 @@ func target_name(r,a):
 		var m=r.mobs[target]
 		var c=RED if m.wind>0 else PALE
 		fitted(r.mob_name(m),440,53,400,30,c,1,HEAD)
+		if m.kind=="harrow":
+			label("IMMORTAL    /    HIDE",459,84,362,17,RED,1,ROMAN)
+			return
 		gauge(Rect2(501,66,278,8),m.hp,m.max,Color("b84632"),m.boss)
 		for side in [-1,1]:
 			var pt=Vector2(640+side*145,70)
@@ -272,7 +279,9 @@ func states(a):
 		if a.st<10: c=RED
 	if a.stealth>0: tags.append("Veiled   %ds"%ceili(a.stealth))
 	elif a.sneak: tags.append("Sneaking")
-	if a.wet: tags.append("Wading")
+	if a.swimming: tags.append("Swim    [ "+p.key("Jump")+" ]   Rise     [ "+p.key("Sneak")+" ]   Dive")
+	elif a.wet: tags.append("Wading")
+	if a.draw>0: tags.append("Release to fire")
 	if a.haste>0: tags.append("Haste   %ds"%ceili(a.haste))
 	if not tags.is_empty():
 		label("    •    ".join(tags),312,565,656,20,c,1)
@@ -290,8 +299,8 @@ func vitals(a):
 
 func weapons(a):
 	var equipped=Catalog.item(a.worn.weapon) if "weapon" in a.worn else {}
-	var title=R.WEAPONS[a.wpn].capitalize() if equipped.is_empty() else equipped.name
-	if a.gear[a.wpn]>1: title+="  +%d"%(a.gear[a.wpn]-1)
+	var title="Unarmed" if equipped.is_empty() else equipped.name
+	if "weapon" in a.worn and a.gear[a.wpn]>1: title+="  +%d"%(a.gear[a.wpn]-1)
 	fitted(title,462,618,356,23,PALE,1,HEAD)
 	var offset=minf(188,HEAD.get_string_size(title,0,-1,23).x*.5+12)
 	for side in [-1,1]:
@@ -300,15 +309,16 @@ func weapons(a):
 		diamond(self,pt,3,GOLD)
 	for j in 6:
 		var x=454+j*63
-		var chosen=j==a.wpn
+		var chosen=j==a.wpn and "weapon" in a.worn
 		var y=631 if chosen else 638
 		frame(x,y,57,58,GOLD if chosen else EDGE)
 		if chosen:
 			draw_rect(Rect2(x+5,y+5,47,48),Color("8b4e253d"))
 			diamond(self,Vector2(x+28,y),5,GOLD)
 			diamond(self,Vector2(x+28,y),2,OXIDE)
-		var art=G.loot(equipped) if chosen and not equipped.is_empty() else G.icon(R.WEAPONS[j])
-		draw_texture_rect(art,Rect2(x+11,y+11,36,36),false,Color.WHITE if a.gear[j]>0 else Color(.85,.77,.67,.21))
+		var key=a.worn.weapon if chosen else R.weapon_in_pack(a,j)
+		var art=G.loot(Catalog.item(key)) if key>=0 else G.icon(R.WEAPONS[j])
+		draw_texture_rect(art,Rect2(x+5,y+5,47,47),false,Color.WHITE if key>=0 else Color(.85,.77,.67,.21))
 		label(j+1,x+6,y+17,23,15,GOLD if chosen else DIM)
 		if chosen and a.cd>0:
 			var delay=.65 if a.cast>0 else R.speed(a)
@@ -321,16 +331,19 @@ func weapons(a):
 
 func actions(a):
 	frame(966,571,293,129)
-	var slot="light" if a.light and not a.guard else "shield"
+	var slot="light" if R.burning(a) and not a.guard else "shield"
 	var equipped=Catalog.item(a.worn[slot]) if slot in a.worn else {}
-	var offhand="Torch lit" if a.light else "Light hidden"
-	if not equipped.is_empty():
+	var offhand="Torch lit" if R.burning(a) else "Light hidden"
+	if R.two_handed(a):
+		offhand="Both hands occupied"
+		draw_texture_rect(G.loot(Catalog.item(a.worn.get("weapon",2))),Rect2(1012,582,28,28),false)
+	elif not equipped.is_empty():
 		offhand=equipped.name
 		draw_texture_rect(G.loot(equipped),Rect2(1012,582,28,28),false)
 	else:
 		draw_texture_rect(G.icon("torch"),Rect2(1012,582,28,28),false,Color.WHITE if a.light else Color(.65,.65,.65,.62))
-	keycap("Offhand",981,586)
-	fitted(offhand,1048,603,195,20,GOLD if a.light else PALE)
+	if not R.two_handed(a): keycap("Offhand",981,586)
+	fitted(offhand,1048,603,195,20,GOLD if R.burning(a) else PALE)
 	keycap("Cast",981,620)
 	sprite(R.SPELLS[a.spell],1012,616,28)
 	fitted(R.SPELL_NAMES[a.spell],1048,637,119,20)

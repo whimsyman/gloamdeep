@@ -1,6 +1,16 @@
 extends "res://game/replication.gd"
 var effects
 var in_air=false
+var drawing=false
+var pull=0.0
+var stroke=0.0
+var immersed=0.0
+var scoop_at=0.0
+var primed=""
+var buffer_until=0.0
+var feet=0.0
+var creep=0.0
+var cast_shape="bolt"
 func start(game,snapshot={}):
 	app=game
 	p=app.pref
@@ -40,6 +50,15 @@ func build_floor(fresh):
 	effects.prefs=p
 	world.add_child(effects)
 	transition=false
+	drawing=false
+	pull=0.0
+	next_shot=t
+	primed=""
+	immersed=0.0
+	stroke=0.0
+	swing=0.0
+	pulse=0.0
+	sprint_on=false
 	view_mobs.clear()
 	view_objects.clear()
 	view_players.clear()
@@ -61,17 +80,25 @@ func build_floor(fresh):
 			a.guard=false
 			a.cd=0.0
 			a.hurt=0.0
+			a.swimming=false
+			a.draw=0.0
+			a.breath=18.0
 		pop()
 	if feature_states.size()!=world.features.size():
 		var previous=feature_states
 		feature_states=[]
 		for i in world.features.size():
 			var f=world.features[i]
-			feature_states.append(previous[i] if i<previous.size() and f.kind!="torch" else f.hp)
+			feature_states.append(previous[i] if i<previous.size() and i<world.legacy_features and f.kind!="torch" else f.hp)
 	world.update_features(feature_states,0.0)
 	for actor in actors.values():
-		actor.pos.y=world.floor_y(actor.pos)
-	for o in objects: o.pos.y=world.floor_y(o.pos)
+		var bed=world.floor_y(actor.pos)
+		actor.pos.y=clampf(actor.pos.y,bed,bed+maxf(0,world.water_depth(actor.pos)-1.21)) if not fresh else bed
+	for o in objects:
+		o.pos.y=world.floor_y(o.pos)
+		if o.kind in R.VILLAGERS and not o.has("max"):
+			o.max=134+depth*12
+			o.hp=o.max if not o.used else 0
 	for m in mobs: m.pos.y=world.floor_y(m.pos)
 	body=CharacterBody3D.new()
 	body.floor_snap_length=.28
@@ -109,14 +136,19 @@ func build_floor(fresh):
 	app.hud.messages.clear()
 	app.hud.hits.clear()
 	app.hud.ping_t=0.0
+	if mobs.any(func(m): return m.kind=="harrow"):
+		app.hud.tell("The Harrow walks here. Conceal your light and crouch.")
+		app.audio.play("harrow",.69)
 
 func equip():
 	var slot = R.WEAPONS[h.wpn]
 	var tier = Catalog.item(h.worn.weapon).tier if "weapon" in h.worn else h.gear[h.wpn]
-	var signature=str(hash([slot,tier,h.worn,h.light,h.spell,h.palette,h.face,h.race]))
+	var signature=str(hash([slot,tier,h.worn,h.light,h.swimming,h.spell,h.palette,h.face,h.race]))
 	if wield==signature: return
 	wield=signature
-	if hands: hands.queue_free()
+	if hands:
+		hands.visible=false
+		hands.queue_free()
 	hands=app.models.hands(slot,clampi(tier-1,0,5),app.loot.model(Catalog.item(h.worn.weapon)) if "weapon" in h.worn else null,R.appearance(h))
 	cam.add_child(hands)
 
@@ -124,7 +156,8 @@ func add_prop(o):
 	var v
 	if o.kind=="drop":
 		v=app.loot.model(Catalog.item(o.item))
-		v.scale*=.48
+		v.scale*=.39
+		if Catalog.item(o.item).kind=="weapon": v.rotation.z=-.79
 	elif o.kind=="pedlar": v=app.models.hero("ratkin","rogue")
 	elif o.kind=="herbalist": v=app.models.hero("ashen","alchemist")
 	elif o.kind=="smith": v=app.models.hero("dwarf","barbarian")
@@ -207,7 +240,7 @@ func press(cmd):
 		"Loadout": app.show_page("relics")
 		"Sprint": sprint_on=not sprint_on
 		"Jump":
-			if body.is_on_floor() and h.st>=5:
+			if not h.swimming and body.is_on_floor() and h.st>=5:
 				body.velocity.y=5.25
 				app.audio.play("jump",.65)
 		"Attack","Cast": attempt(cmd)
@@ -215,39 +248,101 @@ func press(cmd):
 		_: action(cmd)
 
 func attempt(cmd):
-	if next_shot>t or h.guard or h.stagger>0 or p.down("Block"): return
+	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
+	if cmd=="Attack" and h.wpn==5:
+		if not drawing and t>=next_shot-.17:
+			drawing=true
+			pull=.01
+			app.audio.play("draw",.54)
+		return
+	if next_shot>t+.001 or (host and h.cd>.018):
+		if next_shot-t<.14:
+			primed=cmd
+			buffer_until=t+.16
+		return
+	primed=""
+	if cmd=="Cast":
+		if h.mp<R.cost(h):
+			app.hud.tell("Need %d more mana"%ceili(R.cost(h)-h.mp))
+			return
+		if h.spell==5 and find_target(h,18,.965)<0:
+			app.hud.tell("Aim at a foe")
+			return
+		drawing=false
+		cast_shape=R.SPELLS[h.spell]
+		pulse=1.0
+	else: swing=1.0
 	next_shot=t+(.65 if cmd=="Cast" else R.speed(h))
-	if cmd=="Attack": swing=1.0
-	elif h.mp>=R.cost(h): pulse=1.0
 	action(cmd)
+
+func bow_input(dt,active):
+	if not active or h.wpn!=5 or h.guard or h.stagger>0: drawing=false
+	if drawing:
+		pull=move_toward(pull,1.0,dt*2.8)
+		if not app.held("Attack") and pull>=.43 and t>=next_shot and (not host or h.cd<=.018):
+			drawing=false
+			next_shot=t+R.speed(h)-.09
+			swing=1.0
+			h.draw=pull
+			action("Attack")
+			pull=0.0
+	else: pull=move_toward(pull,0.0,dt*8.0)
+	h.draw=pull
 
 func move(dt):
 	var active=app.screen=="play" and h.hp>0
 	var dir=Vector3.ZERO
-	h.sneak=false
+	var water=world.water_depth(body.position)
+	var surface=world.floor_y(body.position)+water
+	var underwater=surface-body.position.y
+	h.swimming=water>1.25 and underwater>1.25
+	h.sneak=active and not h.swimming and p.down("Sneak")
 	h.guard=false
 	h.sprint=false
 	if active:
 		if h.st<1.5: sprint_lock=true
 		if h.st>15: sprint_lock=false
-		h.guard=p.down("Block") and h.st>=2 and h.stagger<=0 and swing<.52 and pulse<.52
-		h.sneak=p.down("Sneak")
+		h.guard=app.held("Block") and not h.swimming and h.st>=2 and h.stagger<=0 and swing<.52 and pulse<.52
 		dir=Vector3(int(p.down("Right"))-int(p.down("Left")),0,int(p.down("Back"))-int(p.down("Forward"))).normalized()
 		h.sprint=not sprint_lock and not h.guard and not h.sneak and dir.length()>0 and (sprint_on if p.o.toggle else p.down("Sprint"))
-		if p.down("Attack"): attempt("Attack")
+		if primed!="" and t<=buffer_until and t>=next_shot:
+			var pending=primed
+			primed=""
+			attempt(pending)
+		elif app.held("Attack"): attempt("Attack")
+	else: primed=""
+	bow_input(dt,active)
 	var speed=3.6+minf(1.6,h.stats[1]*.072)
 	if h.haste>0: speed*=1.3
 	if h.sprint: speed*=1.52
 	if h.guard: speed*=.55
 	if h.sneak: speed*=.5+minf(.4,h.rank[7]*.03)
-	var water=world.water_depth(body.position)
-	if water>0 and body.position.y-world.floor_y(body.position)<water:
-		speed*=maxf(.41,1-water*.81)
+	if h.swimming:
+		speed=2.58
+		h.sprint=false
+	elif water>0 and underwater>0: speed*=maxf(.48,1-water*.75)
+	if drawing: speed*=.68
 	if h.stagger>0: speed*=.61
 	var v=body.basis*dir*speed
 	body.velocity.x=v.x
 	body.velocity.z=v.z
-	body.velocity.y-=15.5*dt
+	if h.swimming:
+		var direction=0.0
+		if active:
+			direction=float(p.down("Jump"))-float(p.down("Sneak"))
+			if direction==0: direction=sin(look_y)*-dir.z
+		var desired=clampf(direction*2.52+.25,-2.5,2.52)
+		if underwater<1.55: desired=minf(desired,(underwater-1.34)*6)
+		body.velocity.y=move_toward(body.velocity.y,desired,dt*14.2)
+		if in_air:
+			in_air=false
+			app.audio.play("dive",.8)
+			effects.burst("splash",Vector3(body.position.x,surface,body.position.z))
+		feet-=dt
+		if feet<=0 and (dir.length()>.1 or absf(direction)>.2):
+			feet=.87
+			app.audio.play("swim",.44)
+	else: body.velocity.y-=15.5*dt
 	var last=body.position
 	if body.velocity.y< -3.3: in_air=true
 	body.move_and_slide()
@@ -268,20 +363,25 @@ func move(dt):
 	stride=lerpf(stride,minf(1,flat(last,h.pos)/maxf(.001,dt)/4),minf(1,dt*12))
 	walked+=flat(last,h.pos)*2.2
 	step-=flat(last,h.pos)
-	if step<=0 and body.is_on_floor() and stride>.06:
+	if step<=0 and not h.swimming and body.is_on_floor() and stride>.06:
 		step=1.65
 		app.audio.play("splash" if water>.07 else "step",.3 if h.sneak else .58)
 		if water>.12: effects.burst("splash",body.position+Vector3.UP*water)
-	if active and p.o.auto:
+	if active and p.o.auto and t>=scoop_at:
 		for o in objects:
-			if not o.used and o.kind in ["coin","potion"] and flat(o.pos,h.pos)<.85:
+			if not o.used and o.kind in ["coin","potion"] and o.pos.distance_to(h.pos)<.91 and world.clear(h.pos,o.pos):
 				if host: loot(me,o)
-				elif nearby(h)==objects.find(o) and net_t<=0: action("Use")
+				else:
+					scoop_at=t+.14
+					action("pickup",objects.find(o))
 				break
 
 func _physics_process(dt):
 	if not body or transition: return
-	if app.screen=="error" or (not online and app.screen!="play"): return
+	if app.screen=="error" or (not online and app.screen!="play"):
+		if drawing: drawing=false; pull=0.0; h.draw=0.0
+		primed=""
+		return
 	t+=dt
 	sight_t-=dt
 	move(dt)
@@ -309,18 +409,22 @@ func _process(dt):
 	pulse=maxf(0,pulse-dt*2.3)
 	block=move_toward(block,1.0 if h.guard else 0.0,dt*7)
 	cam.fov=lerpf(cam.fov,float(p.o.fov)+(3.5 if h.get("sprint",false) else 0.0),minf(1.0,dt*9))
-	var eye=.62 if h.hp<=0 else (1.08 if h.sneak else 1.45)
+	creep=move_toward(creep,1.0 if h.sneak else .0,dt*6)
+	stroke=move_toward(stroke,1.0 if h.swimming else .0,dt*4)
+	var eye=.62 if h.hp<=0 else 1.45-creep*.37+stroke*sin(t*3.71)*.034*motion
+	var deep=world.water_depth(h.pos)+world.floor_y(h.pos)-h.pos.y>1.52
+	immersed=move_toward(immersed,1.0 if deep else .0,dt*5)
 	cam.position.y=lerpf(cam.position.y,eye+sin(walked*2)*stride*.044*motion,clampf(dt*19,0,1))
 	cam.rotation=Vector3(look_y+j*sin(t*71)*.046,0,cos(walked)*stride*.012*motion+j*sin(t*44)*.06)
-	var lamp=h.light and block<.6
+	var lamp=R.burning(h) and block<.6
 	torch.light_energy=lerpf(torch.light_energy,((1.06+sin(t*9)*.05) if lamp else (.47 if h.race==1 else .23))*p.o.light*.01,minf(1,dt*12))
 	torch.omni_range=(7.4 if h.race==1 else 4.8)+(1.1 if h.worn.has("light") and lamp else 0.0)
 	torch.light_color=Color("ffca86") if lamp else Color("95aacb")
 	if lamp and h.worn.has("light"): torch.light_color=torch.light_color.lerp(Color(Catalog.item(h.worn.light).color),.61)
 	hands.visible=h.hp>0
 	# paint.gdshader already decouples foreground projection from the world FOV.
-	app.models.pose(hands,t,stride*motion,swing,block,pulse,R.SPELLS[h.spell])
-	if block>0 and "shield" not in h.worn:
+	app.models.pose(hands,t,stride*motion,swing,block,pulse,cast_shape if pulse>0 else R.SPELLS[h.spell],pull,stroke)
+	if block>0 and "shield" not in h.worn and not R.two_handed(h):
 		var rig=hands.get_meta("rig")
 		rig.guard.visible=false
 		rig.main.rotation.z+=block*1.0
@@ -332,6 +436,8 @@ func _process(dt):
 		v.visible=(m.hp>0 or m.get("fall",1.0)<1.0) and flat(m.pos,h.pos)<35.0
 		if not v.visible: continue
 		for limb in m.get("lost",[]): app.models.set_limb(v,limb,not p.o.gore)
+		if m.has("bleed"):
+			app.models.bleed(v,clampf(m.bleed*.67,0.0,1.0) if p.o.gore else 0.0,t)
 		if m.hp<=0:
 			app.models.death(v,m.fall,i+depth*487)
 			continue
@@ -344,19 +450,27 @@ func _process(dt):
 		var o=objects[i]
 		var v=view_objects[i]
 		v.visible=not o.used or o.kind=="chest"
+		if o.has("panel") and feature_states[o.panel]>0: v.visible=false
 		if o.kind=="chest":
-			var open=move_toward(float(v.get_meta("lid",0.0)),1.0 if o.has("contents") or o.used else 0.0,dt*2.2)
+			var open=move_toward(float(v.get_meta("lid",0.0)),1.0 if (o.has("contents") and not o.has("owner_tag")) or o.used or (app.screen=="chest" and app.menu.chest_idx==i) else 0.0,dt*2.2)
 			v.set_meta("lid",open)
 			app.models.open_chest(v,open)
 			continue
 		if o.kind=="trap":
-			app.models.trap_height(v,o.get("rise",0.0))
+			var rise=move_toward(v.get_meta("spike",0.0),float(o.get("rise",0.0)),dt*13)
+			v.set_meta("spike",rise)
+			app.models.trap_height(v,rise)
 			continue
 		if not v.visible: continue
 		if o.kind=="echo":
 			var bell=v.get_node("MemoryBell")
 			bell.rotation.y=t*.65
 			bell.position.y=2.1+.095*sin(t*2.2)
+		if o.get("hostile",false):
+			v.position=v.position.lerp(o.pos,minf(1,dt*19))
+			v.rotation.y=lerp_angle(v.rotation.y,o.get("yaw",0.0),minf(1,dt*11))
+			app.models.animate(v,t,float(o.get("moving",false)),o.atk,o.hurt if p.o.flash else 0.0)
+			continue
 		if o.kind in R.VILLAGERS and flat(o.pos,h.pos)<5:
 			v.rotation.y=lerp_angle(v.rotation.y,atan2(h.pos.x-o.pos.x,h.pos.z-o.pos.z),minf(1,dt*3))
 		if o.kind in ["coin","potion","drop"]:
@@ -370,14 +484,14 @@ func _process(dt):
 	for id in actors:
 		if id==me: continue
 		var a=actors[id]
-		var signature=hash([a.worn,a.wpn,a.gear,a.face,a.palette,a.light and not a.guard,a.spell])
+		var signature=hash([a.worn,a.wpn,a.gear,a.face,a.palette,a.light and not a.guard,a.swimming,a.spell])
 		if view_players.has(id) and view_players[id].get_meta("outfit")!=signature:
 			view_players[id].queue_free()
 			view_players.erase(id)
 		if not view_players.has(id):
 			var held=app.loot.model(Catalog.item(a.worn.weapon)) if "weapon" in a.worn else null
 			var outfit=R.appearance(a)
-			if a.guard and "shield" in a.worn: outfit.offhand=Catalog.item(a.worn.shield).shape
+			if a.guard and R.shielding(a): outfit.offhand=Catalog.item(a.worn.shield).shape
 			var v=app.models.hero(R.RACES[a.race],R.JOBS[a.job],R.WEAPONS[a.wpn],a.gear[a.wpn]-1,held,outfit)
 			v.set_meta("outfit",signature)
 			world.add_child(v)
@@ -388,7 +502,7 @@ func _process(dt):
 		v.position=v.position.lerp(peer_position(id,a.pos),minf(1,dt*24))
 		v.rotation.y=lerp_angle(v.rotation.y,a.yaw+PI,minf(1,dt*13))
 		v.rotation.x=-1.42 if a.hp<=0 else 0.0
-		app.models.animate(v,t,speed,a.attack,a.hurt if p.o.flash else 0.0,float(a.guard),a.cast)
+		app.models.animate(v,t,speed,a.attack,a.hurt if p.o.flash else 0.0,float(a.guard),a.cast,a.draw,float(a.swimming))
 
 
 func render_seals():

@@ -1,0 +1,45 @@
+extends SceneTree
+# Hashes captured before optional cisterns and larger vaults were added.
+# Room order, old grid prefix, elevations, non-torch positions and HP survive.
+const BASELINE = [
+	[120175178,342,3455170444,2803992399,50,2058676223],
+	[1608872427,329,2690820050,3696896264,22,3199780940],
+	[36835549,354,2874053481,3372466817,21,1098198075],
+	[2855596820,396,1465733930,2903516908,49,3573435876],
+	[2941204897,314,670920089,3618962535,10,3176241094],
+	[3535712702,376,214400326,4270930379,29,3997795034],
+	[673604613,348,3178169511,393222033,21,911866636],
+	[1746733467,373,2136403669,2421699564,33,3281716863],
+	[391209614,428,3888813855,2375701935,57,1719125215],
+	[1782218062,379,4158408213,3354132651,54,3331295192],
+	[2032282149,437,3879751843,2112031003,57,3134858167],
+	[1375778583,383,2042578614,1412812204,53,1518389134],
+	[83874979,431,3739337182,2420244123,56,3288530722],
+	[2886842064,463,1848833553,1313002054,55,1349239609],
+	[1930148212,393,3256173883,887300901,48,407776224],
+	[3007868589,447,1445079387,3107784748,52,800608381],
+	[2083100157,360,766244960,870812678,41,2317061087],
+	[3744979083,440,374727842,1437413226,55,2354688680],
+	[733321865,419,3578561864,1584601027,51,1015480092],
+	[3471275102,385,2356340997,2290089724,47,3498936183]
+]
+
+func _initialize():
+	var level = preload("res://world/dungeon.gd").new()
+	for depth in range(1,21):
+		var saved=BASELINE[depth-1]
+		level.generate(23947+depth,depth)
+		var rooms=hash([level.rooms,level.wing_start,level.wing_end])
+		assert(rooms==saved[0])
+		var cells=level.cells.keys().slice(0,saved[1])
+		assert(hash(cells)==saved[2])
+		var heights={}
+		for c in level.heights.keys().slice(0,saved[1]):
+			heights[c]=level.heights[c]
+		assert(hash(heights)==saved[3])
+		assert(level.legacy_features==saved[4])
+		var props=level.features.slice(0,level.legacy_features)
+		assert(hash(props.map(func(f):return [f.block,f.base,f.hp]))==saved[5])
+	print("All 20 legacy layouts and feature prefixes preserved")
+	level.free()
+	quit()

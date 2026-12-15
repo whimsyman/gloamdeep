@@ -31,43 +31,75 @@ func journal_page(page):
 			m.draw.connect(func(): app.hud.map_draw(m,Rect2(0,0,1040,395),true))
 			text("Gold   Exit     •     Teal   Party     •     Ivory   Treasure     •     Red   Foes     •     Orange   Traps",225,575,830,28,19,GOLD,BODY,1)
 	line(121,608,1038)
-	text("Seed   %d    /    Floor %02d    /    %s"%[r.run_seed,r.depth,r.world.region],125,614,770,42,19,PALE)
+	if page=="pack":
+		text("Click or drag to move     /     Right-click to use     /     Drag outside to drop",121,614,826,42,20,PALE)
+	else: text("Seed   %d    /    Floor %02d    /    %s"%[r.run_seed,r.depth,r.world.region],125,614,770,42,19,PALE)
 	nav("Resume",965,616,194,41,"play",true,20)
 
+const EMBLEMS=[0,6,26,49,15]
+
 func select_item(i):
+	var a=app.run.h
+	if i<0 or i>=a.items.size() or not is_instance_valid(pop_item): return
 	selection=i
-	refresh_later()
+	var item=Catalog.item(a.items[i])
+	var equipped=item.id in a.worn.values() and a.items.find(item.id)==i
+	var tile=R.grid(a).find(i)
+	chosen_box.position=GRID_START+Vector2(tile%6,tile/6)*CELL-Vector2(2,2)
+	pop_item.texture=G.loot(item)
+	var label="Shortsword" if item.shape=="sword" else item.shape.capitalize()
+	if item.kind=="weapon": label+="   /   "+("Two hands" if R.hands_needed(item)==2 else "One hand")
+	pop_type.text=label+"    •    Tier "+str(item.tier)
+	pop_name.text=item.name
+	pop_info.text=item.info
+	use_button.text=("Unequip" if equipped else "Equip") if R.slot_for(item)!="" else "Use"
+	spend_button.visible=R.slot_for(item)=="light"
+	sell_button.text="Sell  •  %d"%maxi(1,item.price/2)
+	sell_button.disabled=equipped or app.run.nearby(a,true)<0
 
 func inventory(r,a):
-	text("FIELD PACK     /     %02d OF 24"%a.items.size(),127,186,600,34,18,GOLD,SERIF)
+	text("FIELD PACK    /    %02d OF 24"%a.items.size(),120,171,330,34,16,GOLD,SERIF)
+	text("Equipped",500,171,149,34,18,TEAL,BODY,2)
+	jewel(572,188,3.6,TEAL)
 	selection=clampi(selection,0,maxi(0,a.items.size()-1))
+	var slots=R.grid(a)
 	for j in 24:
-		var x=126+j%6*88
-		var y=234+j/6*86
-		var b=btn("",x,y,80,78,select_item.bind(j),j==selection)
-		if j>=a.items.size():
-			b.disabled=true
+		var at=GRID_START+Vector2(j%6,j/6)*CELL
+		var i=slots[j]
+		if i<0:
+			box(at.x,at.y,84,66,Color("14120f"),Color("433728"),1)
 			continue
-		var it=Catalog.item(a.items[j])
-		thumbnail(it,6,3,68,b)
-		b.tooltip_text=it.name+"   /   "+it.info
-		if it.id in a.worn.values(): jewel(x+10,y+10,4,TEAL)
-		text(str(it.tier),55,49,20,25,17,GOLD,BODY,1,false,b)
-	if a.items.is_empty() or R.slot_for(Catalog.item(a.items[selection]))!="light": text("A diamond marks equipped items.",127,570,562,32,19,PALE)
-	if a.items.is_empty(): return
-	var item=Catalog.item(a.items[selection])
-	box(686,190,471,321,PANEL,BRASS,1)
-	text(item.kind.to_upper()+"    /    TIER "+str(item.tier),689,198,465,29,16,GOLD,SERIF,1)
-	model_view(app.loot.model(item),810,232,224,182,true)
-	text(item.name,694,411,455,50,31,IVORY,HEAD,1)
-	text(item.info,693,461,453,41,21,TEAL,BODY,1)
-	var label="Use"
-	if R.slot_for(item)!="": label="Unequip" if item.id in a.worn.values() else "Equip"
-	if R.slot_for(item)=="light":
-		btn("Spend light for its effect",126,568,524,32,r.action.bind("expend",selection),false,18)
-	btn(label,687,526,179,49,r.action.bind("activate",selection),true)
-	btn("Sell  •  %d"%maxi(1,item.price/2),875,526,145,49,r.action.bind("sell",selection)).disabled=r.nearby(a,true)<0
-	btn("Drop",1029,526,128,49,r.action.bind("drop",selection))
+		var it=Catalog.item(a.items[i])
+		var cell=btn("",at.x,at.y,84,66,r.action.bind("activate",i))
+		cell.focus_entered.connect(select_item.bind(i))
+		thumbnail(it,10,1,64,cell)
+		if it.id in a.worn.values() and a.items.find(it.id)==i: jewel(at.x+10,at.y+10,4,TEAL)
+		text(str(it.tier),63,41,18,22,16,GOLD,BODY,1,false,cell)
+	line(684,194,249)
+	text("ATTRIBUTES",959,171,204,36,16,GOLD,SERIF,2)
+	for j in 5:
+		var y=210+48*j
+		box(682,y,478,43,Color("231e18"))
+		thumbnail(Catalog.item(EMBLEMS[j]),695,y+4,35,self)
+		text(R.STATS[j],743,y,139,42,21)
+		text(a.stats[j],871,y,46,42,22,GOLD,SERIF,1)
+		text(R.STATS_INFO[j],931,y,225,42,18,PALE)
+	text("Damage   %d      Armor   %d      Critical   %d%%"%[R.atk(a),a.armor+a.ward,R.crit(a)],687,455,476,34,21,TEAL)
+	line(120,505,1039)
+	if a.items.is_empty():
+		text("Your pack is empty.",125,517,706,72,26,PALE)
+		return
+	chosen_box=box(0,0,88,70,Color("f3bb3920"),GOLD,2)
+	pop_item=icon("star",117,514,83)
+	pop_item.texture_filter=TEXTURE_FILTER_LINEAR
+	pop_type=text("",215,512,513,24,17,GOLD)
+	pop_name=text("",214,532,510,38,29,IVORY,HEAD)
+	pop_info=text("",215,571,538,24,19,TEAL)
+	use_button=btn("Equip",756,535,130,44,pack_action.bind("activate"),true)
+	sell_button=btn("Sell",897,535,141,44,pack_action.bind("sell"))
+	drop_button=btn("Drop",1048,535,110,44,pack_action.bind("drop"))
+	spend_button=btn("Spend light",574,527,171,43,pack_action.bind("expend"),false,19)
+	select_item(selection)
 
 func inspect(key):
 	selection=maxi(0,app.run.h.items.find(key))
@@ -93,19 +125,19 @@ func outfit(r,a):
 			title="Pitch torch"
 			icon("torch",13,12,41,row)
 		elif i==0:
-			title=R.WEAPONS[a.wpn].capitalize()
+			title="Unarmed"
 			icon(R.WEAPONS[a.wpn],13,12,41,row)
 		else: row.disabled=true
 		text(title,73,27,250,30,19,IVORY if key>=0 else PALE,BODY,0,false,row)
-	btn(("Lower light" if a.light else "Raise light")+"   ["+p.key("Offhand")+"]",501,516,278,43,r.action.bind("Offhand"),true,20)
+	btn("Both hands occupied" if R.two_handed(a) else ("Lower light" if a.light else "Raise light")+"   ["+p.key("Offhand")+"]",501,516,278,43,r.action.bind("Offhand"),true,20).disabled=R.two_handed(a)
 	text("Select a piece to inspect it in the pack. Hold "+p.key("Block")+" to guard.",122,565,1037,32,19,PALE,BODY,1)
 
 func loadout(r,a):
 	text("WEAPONS",120,185,490,35,18,GOLD,SERIF)
 	for i in 6:
-		var found=a.gear[i]>0
+		var found=R.weapon_in_pack(a,i)>=0
 		var label=str(i+1)+"   "+R.WEAPONS[i].capitalize()+("  +"+str(a.gear[i]) if found else "")
-		btn(label,120+i%2*253,225+i/2*56,245,49,r.action.bind("equip",i),i==a.wpn,20,R.WEAPONS[i]).disabled=not found
+		btn(label,120+i%2*253,225+i/2*56,245,49,r.action.bind("equip",i),i==a.wpn and "weapon" in a.worn,20,R.WEAPONS[i]).disabled=not found
 	text("PROVISIONS",120,408,478,32,18,GOLD,SERIF)
 	for i in 4:
 		btn(R.ITEM_NAMES[i]+"  ×"+str(a.bag[i]),120+i%2*253,452+i/2*57,245,49,r.action.bind("item",i),false,19,R.ITEMS[i]).disabled=a.bag[i]==0
@@ -124,7 +156,8 @@ func character(r,a):
 	for i in 5:
 		var y=237+i*52
 		box(499,y,650,45,PANEL)
-		text(R.STATS[i],513,y,203,44,23)
+		thumbnail(Catalog.item(EMBLEMS[i]),506,y+4,36,self)
+		text(R.STATS[i],553,y,143,44,22)
 		text(a.stats[i],697,y,50,44,23,GOLD)
 		text(R.STATS_INFO[i],757,y,321,44,20,PALE)
 		btn("+",1097,y,52,44,r.action.bind("stat",i),true,26).disabled=a.points<1
@@ -190,3 +223,113 @@ func shop(r,a):
 		text(str(r.trade_price(a,i))+" gold",372,1,114,44,20,GOLD,BODY,2,false,b)
 		b.disabled=idx<0 or a.gold<r.trade_price(a,i)
 	text("Select items in your pack to sell them while you’re near a trader.",120,547,985,46,21,TEAL)
+
+var grab_index=-1
+var grab_id=-1
+var grab_origin=Vector2.ZERO
+var grabbed_on_press=false
+var drag_ghost
+var chosen_box
+var pop_item
+var pop_type
+var pop_info
+var pop_name
+var use_button
+var sell_button
+var drop_button
+var spend_button
+const GRID_START=Vector2(119,210)
+const CELL=Vector2(90,72)
+
+func cancel_grab():
+	if is_instance_valid(drag_ghost): drag_ghost.queue_free()
+	drag_ghost=null
+	grab_index=-1
+	grab_id=-1
+	grabbed_on_press=false
+
+func hold_item(i,at):
+	cancel_grab()
+	var a=app.run.h
+	grab_index=i
+	grab_id=a.items[i]
+	grab_origin=at
+	grabbed_on_press=true
+	select_item(i)
+	drag_ghost=icon("star",at.x-31,at.y-31,62)
+	drag_ghost.texture=G.loot(Catalog.item(grab_id))
+	drag_ghost.texture_filter=TEXTURE_FILTER_LINEAR
+	drag_ghost.z_index=8
+	drag_ghost.modulate.a=.89
+	app.audio.play("select",.41)
+
+func pack_action(cmd):
+	var idx=selection
+	cancel_grab()
+	app.run.action(cmd,idx)
+
+func _input(event):
+	if not visible or not app or not app.run or app.screen!="pack": return
+	var a=app.run.h
+	if grab_index>=0 and (grab_index>=a.items.size() or a.items[grab_index]!=grab_id): cancel_grab()
+	if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE and grab_index>=0:
+		get_viewport().set_input_as_handled()
+		cancel_grab()
+		return
+	if not event is InputEventMouse: return
+	var at=get_global_transform_with_canvas().affine_inverse()*event.position
+	var inside=Rect2(GRID_START,CELL*Vector2(6,4)).has_point(at)
+	var tile=(at-GRID_START)/CELL
+	var target=int(tile.x)+int(tile.y)*6 if inside else -1
+	var slots=R.grid(a)
+	var idx=slots[target] if inside else -1
+	if event is InputEventMouseMotion:
+		if grab_index>=0: drag_ghost.position=at-Vector2(31,31)
+		elif idx>=0 and idx!=selection: select_item(idx)
+		return
+	if not event is InputEventMouseButton: return
+	if event.button_index in [MOUSE_BUTTON_WHEEL_DOWN,MOUSE_BUTTON_WHEEL_UP]:
+		if event.pressed and grab_index<0 and not a.items.is_empty():
+			var offset=1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1
+			var start=slots.find(selection)
+			for k in range(1,25):
+				var next=slots[posmod(start+offset*k,24)]
+				if next>=0:
+					select_item(next)
+					break
+		get_viewport().set_input_as_handled()
+		return
+	if event.button_index==MOUSE_BUTTON_RIGHT and event.pressed:
+		if grab_index>=0: cancel_grab()
+		elif idx>=0:
+			select_item(idx)
+			pack_action("activate")
+		get_viewport().set_input_as_handled()
+		return
+	if event.button_index!=MOUSE_BUTTON_LEFT: return
+	if grab_index<0:
+		if event.pressed and idx>=0:
+			hold_item(idx,at)
+			get_viewport().set_input_as_handled()
+		return
+	if not event.pressed:
+		if not grabbed_on_press: return
+		grabbed_on_press=false
+		if at.distance_to(grab_origin)<6 or idx==grab_index:
+			get_viewport().set_input_as_handled()
+			return
+	if inside:
+		var from=grab_index
+		cancel_grab()
+		if idx!=from: app.run.action("move_item",100*from+target)
+	elif not Rect2(77,42,1126,636).has_point(at):
+		pack_action("drop")
+	elif event.pressed:
+		cancel_grab()
+		return
+	elif drop_button.get_global_rect().has_point(at):
+		pack_action("drop")
+	elif use_button.get_global_rect().has_point(at):
+		pack_action("activate")
+	else: cancel_grab()
+	get_viewport().set_input_as_handled()

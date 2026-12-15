@@ -4,6 +4,8 @@ render_mode specular_schlick_ggx;
 uniform bool foreground = false;
 uniform float hurt = 0.0;
 uniform vec4 dye : source_color = vec4(1.0);
+uniform vec3 pigment = vec3(-1.0);
+uniform float bleeding = 0.0;
 varying vec3 local_pos;
 varying vec3 local_normal;
 
@@ -38,9 +40,18 @@ void fragment() {
 	vec3 color = COLOR.rgb * dye.rgb;
 	float luma = dot(color,vec3(0.27,0.65,0.08));
 	float metal = smoothstep(-0.08,0.09,color.b-color.r) * smoothstep(0.24,0.69,luma);
-	color = mix(vec3(luma),color,0.48+glow*0.48);
+	float thread = 1.0 - smoothstep(0.015,0.13,distance(color,pigment));
+	color = mix(vec3(luma),color,0.48+glow*0.48+thread*0.68);
 	color *= mix(vec3(1.08,0.95,0.75),vec3(1.0),clamp(stain+glow,0.,1.));
 	color *= floor(mix(wear,1.0,glow)*32.0)/32.0;
+	color *= 1.0 + thread*0.32;
+	float wet = 0.0;
+	if (bleeding > 0.0) {
+		float patches = grit(floor(p*vec3(0.075,0.054,0.075)));
+		float pool = 0.56*patches + 0.18*stain + streak*0.21 + 0.05*fine;
+		wet = smoothstep(1.04 - bleeding*0.47,1.08 - bleeding*0.47,pool)*(1.0 - glow);
+		color = mix(color,vec3(0.26+0.31*fleck,0.045,0.046)*wear,wet);
+	}
 	if (!OUTPUT_IS_SRGB) color = pow(color,vec3(2.2));
 	vec3 base = vec3(0.044,0.04,0.042);
 	if (foreground) {
@@ -51,5 +62,7 @@ void fragment() {
 	ALBEDO = color * (1.0 - glow) * (foreground ? 0.32 : 1.0);
 	ROUGHNESS = clamp(0.96 - metal*0.53 + (fine - 0.5)*0.25,0.2,1.0);
 	SPECULAR = 0.28 + metal*0.39;
-	EMISSION = color * mix(base, vec3(1.09), glow) + vec3(1.0,0.48,0.28) * hurt;
+	ROUGHNESS = mix(ROUGHNESS,0.29,wet);
+	SPECULAR += wet*0.29;
+	EMISSION = color * mix(base, vec3(1.09), glow) + vec3(0.43,0.14,0.064) * hurt * (0.41 + 0.57 * wear) * (0.42 + 0.58 * abs(dot(NORMAL,VIEW)));
 }

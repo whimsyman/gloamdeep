@@ -35,6 +35,7 @@ const DRESSING := {
 	"throne":["chair","armor_stand","armor_stand","urn"],
 }
 const SIZES := {
+	"skull":Vector3(2,3.19,0.57), "chain":Vector3(2,3.19,0.46),
 	"door":Vector3(2,2.98,0.22), "wall":Vector3(2,3.19,0.31),
 	"book":Vector3(2,3.19,0.81), "stone":Vector3(2,3.19,0.34),
 	"sconce":Vector3(2,3.19,0.38), "table":Vector3(1.92,0.87,1.12),
@@ -71,6 +72,7 @@ func lay_out(level, positions: Array, depth: int, art_seed: int) -> void:
 	# Grow an optional pilgrimage route after furnishing. Existing room IDs,
 	# gates, ramps, secret panels and the main path to the exit stay intact.
 	preload("res://world/pilgrimage.gd").new().carve(level,_reserved,art_seed)
+	preload("res://world/annexes.gd").new().expand(self,art_seed)
 
 func _elevate(depth: int) -> void:
 	var bays := {}

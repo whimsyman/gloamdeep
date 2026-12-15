@@ -55,6 +55,13 @@ func pop():
 		prop("chest",f.chest)
 		objects[-1].secret=true
 		objects[-1].panel=index
+		for at in f.get("loot",[]):
+			prop("drop",at)
+			objects[-1].item=Catalog.roll(rng,mini(20,depth+4))
+			objects[-1].panel=index
+	for pos in world.get("dive_loot") if world.get("dive_loot")!=null else []:
+		prop("chest",pos)
+		objects[-1].secret=true
 	for i in range(1,rooms.size()):
 		var p = rooms[i]
 		var last = i==rooms.size()-1
@@ -80,11 +87,18 @@ func pop():
 			var at = p+Vector3(1.6,0,-1.7)
 			if item=="chest" and rng.randf()<.21: enemy("mimic",at)
 			else: prop(item,at)
-			if i>1 and rng.randf()<.58: prop("trap",p+Vector3(-1.8,0,.45))
 			if i%2==1:
 				prop("drop",p+Vector3(-1.5,0,-1.5))
 				objects[-1].item=Catalog.roll(rng,depth)
 
+	var sites=world.get("trap_sites")
+	if sites!=null:
+		for k in mini(sites.size(),mini(3,1+depth/7+int(difficulty==2))):
+			prop("trap",sites[k])
+	if depth>1 and not ward and rooms.size()>4 and rng.randf()<[.09,.18,.27][difficulty]:
+		var haunt=rooms[rng.randi_range(3,rooms.size()-2)]
+		enemy("harrow",haunt)
+		mobs[-1].elite=false
 	if world.get("wing_end") is Vector3 and world.wing_end!=Vector3.ZERO:
 		prop("echo",world.wing_end)
 
@@ -94,16 +108,19 @@ func enemy(kind,pos,boss=false):
 	var elite=not boss and depth>=2 and rng.randf()<minf(.19,.03+depth*.008)
 	var b = R.FOES.get(kind,UNIQUE.get(kind,[111,12,1.85]))
 	# Leave time to see the second phase even with a well-tempered weapon.
-	var base_hp=176+depth*22+depth*depth*1.32 if boss else (b[0]*(1+(depth-1)*.16)+depth*2.25)*(1.65 if elite else 1.0)
+	var base_hp=242+depth*30+depth*depth*1.72 if boss else (b[0]*(1+(depth-1)*.16)+depth*2.25)*(1.65 if elite else 1.0)
 	var vitality = roundi(base_hp*[.76,1,1.28][difficulty]*(1+.56*(actors.size()-1)))
-	mobs.append({"kind":kind,"boss":boss,"variant":variant,"elite":elite,"lost":[],"push":Vector3.ZERO,"pos":pos,"hp":vitality,"max":vitality,"players":maxi(1,actors.size()),"power":(b[1]+depth*.91)*(1.23 if elite else 1.0),"speed":float(b[2]),
+	mobs.append({"kind":kind,"boss":boss,"variant":variant,"elite":elite,"lost":[],"push":Vector3.ZERO,"pos":pos,"hp":vitality,"max":vitality,"players":maxi(1,actors.size()),"power":(b[1]+depth*.91)*(1.22 if boss else 1.0)*(1.23 if elite else 1.0),"speed":float(b[2]),
 		"cd":.7,"atk":0.0,"wind":0.0,"slow":0.0,"stun":0.0,"hurt":0.0,"yaw":0.0,"moving":false,"target":"","angry":false,"rage":false,"goal":pos,"home":pos,"memory":0.0})
 
 func prop(kind,pos):
 	pos.y=world.floor_y(pos)
 	var item={"kind":kind,"pos":pos,"used":false}
-	if kind in R.VILLAGERS: item.hp=42+depth*4
-	if kind=="trap": item.phase=rng.randf()*3.2
+	if kind in R.VILLAGERS:
+		item.hp=134+depth*12
+		item.max=item.hp
+		item.home=pos
+	if kind=="trap": item.rise=0.0
 	objects.append(item)
 
 func event(id,text="",sound="",extra={}):
@@ -126,6 +143,7 @@ func tick(dt):
 	scan -= dt
 	trap_clock += dt
 	process_traps(dt)
+	merchants(dt)
 	for id in actors:
 		var a = actors[id]
 		if a.hp<=0: continue
@@ -133,7 +151,8 @@ func tick(dt):
 		a.hurt = maxf(0,a.hurt-dt*2.1)
 		a.attack = maxf(0,a.attack-dt*2.4)
 		a.cast = maxf(0,a.cast-dt*2.2)
-		a.mp = minf(R.mp(a),a.mp+dt*(.85+a.stats[3]*.08))
+		a.mana_wait=maxf(0,a.mana_wait-dt)
+		if a.mana_wait<=0: a.mp = minf(R.mp(a),a.mp+dt*(.74+a.stats[3]*.07))
 		if a.rest<=0: a.hp = minf(R.hp(a),a.hp+dt*(.66 if a.race==2 else .33))
 		if a.guard and a.st>0: a.st = maxf(0,a.st-dt*3)
 		elif a.get("sprint",false) and a.rank[6]>=5: a.st=maxf(0,a.st-dt*8)
@@ -146,7 +165,13 @@ func tick(dt):
 		a.guard_recovery=maxf(0,a.get("guard_recovery",0.0)-dt)
 		a.brace=a.guard
 		if not a.guard: a.parry=0.0
-		a.wet=world.water_depth(a.pos)>.08 and a.pos.y-world.floor_y(a.pos)<.25
+		var depth_under=world.floor_y(a.pos)+world.water_depth(a.pos)-a.pos.y
+		a.wet=depth_under>.07
+		a.swimming=depth_under>1.25
+		if depth_under>1.52:
+			a.breath=maxf(0,a.breath-dt)
+			if a.breath<=0 and floori(trap_clock)!=floori(trap_clock-dt): hurt(id,7,"splash")
+		else: a.breath=minf(18,a.breath+dt*5)
 	for m in mobs:
 		if m.hp>0: think(m,dt)
 		elif m.has("fall"): m.fall=minf(1.0,m.fall+dt*1.05)
@@ -157,8 +182,9 @@ func tick(dt):
 			for id in actors:
 				var a=actors[id]
 				if a.hp>0 and flat(a.pos,seal.pos)<seal.radius:
-					hurt(id,10+depth*1.2,"trap")
+					hurt(id,14+depth*1.38,"trap")
 					if seal.chill: a.st=maxf(0,a.st-32)
+			fx("seal",seal.pos+Vector3.UP*.13,"ignite")
 			sigils.remove_at(i)
 	if scan<=0: scan=.18
 	for a in actors.values():
@@ -179,6 +205,18 @@ func think(m,dt):
 		m.hp=maxf(1,m.max*health)
 		m.players=players
 	m.moving = false
+	if m.kind=="harrow":
+		m.stun=0.0
+		m.slow=0.0
+		m.push=Vector3.ZERO
+	if m.get("bleed",0)>0:
+		m.bleed-=dt
+		m.blood_tick-=dt
+		if m.blood_tick<=0:
+			m.blood_tick=.77
+			var source=m.get("cut_by",me)
+			hit(source if actors.has(source) else me,m,maxi(1,roundi(m.max*.035)),false)
+			if m.hp<=0: return
 	if m.get("ticks",0)>0:
 		m.delay-=dt
 		if m.delay<=0:
@@ -205,11 +243,11 @@ func think(m,dt):
 			if a.hp<=0 or a.stealth>0: continue
 			var dist = flat(m.pos,a.pos)
 			if not m.angry and (m.kind=="goblin" and a.race==3 or m.kind=="skeleton" and a.race==4): continue
-			var reach = 16 if m.boss else 10
+			var reach = 17.0 if m.boss or m.kind=="harrow" else 10.0
 			if m.kind=="mimic": reach=2.2
 			if a.sneak:
 				reach*=clampf(.42-.017*a.rank[7]-(.11 if a.race==7 else 0.0),.13,.42)
-				if not a.light: reach*=.65
+				if not R.burning(a): reach*=.65
 			if a.sprint or a.noise>0: reach=maxf(reach,14.5)
 			if m.get("elite",false): reach*=1.22
 			if not m.angry and dist>2 and not a.sprint and a.noise<=0:
@@ -217,6 +255,10 @@ func think(m,dt):
 				if view.dot(m.pos.direction_to(a.pos))<-.25: reach*=.59
 			var spotted=dist<reach and world.clear(m.pos,a.pos)
 			var audible=(a.noise>0 or a.sprint) and dist<7.4
+			if m.kind=="harrow":
+				audible=(a.noise>0 or a.sprint) and dist<21
+				if a.sneak and not R.burning(a) and not audible and dist>2.0:
+					continue
 			if dist<best and (spotted or audible or m.memory>0 and id==m.target and dist<19):
 				if spotted or audible: m.memory=4.6
 				best=dist
@@ -237,6 +279,17 @@ func think(m,dt):
 		m.wind=0.0
 		if m.kind=="troll": m.hp=minf(m.max,m.hp+dt*1.5)
 		if m.memory<=0 and not m.boss: m.angry=false
+		if m.kind=="harrow":
+			if scan<=0:
+				if m.memory<=0 and (flat(m.pos,m.get("patrol",m.pos))<1.7 or trap_clock>=m.get("roam",0.0)):
+					m.patrol=world.rooms[rng.randi_range(1,world.rooms.size()-1)]
+					m.roam=trap_clock+14
+				m.goal=world.next_step(m.pos,m.get("patrol",m.home))
+			if flat(m.pos,m.goal)>.26:
+				var step=(m.goal-m.pos).slide(Vector3.UP).normalized()
+				m.yaw=atan2(step.x,step.z)
+				move_enemy(m,step*dt*1.63)
+			return
 		if not m.boss and m.kind!="mimic" and m.has("home"):
 			if scan<=0 and trap_clock>m.get("roam",2.0):
 				# Short seeded routes stay local. Distant enemies sleep until approached.
@@ -259,7 +312,7 @@ func think(m,dt):
 	if m.boss:
 		m.clock=m.get("clock",2.7)-dt
 		if m.clock<=0:
-			m.clock=3.6 if m.rage else 5.75
+			m.clock=2.8 if m.rage else 4.35
 			ritual(m,a)
 	var lost=m.get("lost",[])
 	var ranged = m.kind in ["imp","king","bogqueen","wraith","cinderlord","toad","plague"] and "right_arm" not in lost
@@ -271,11 +324,11 @@ func think(m,dt):
 		m.atk=.76+.24*clampf(m.wind/maxf(.01,m.get("swing_time",.5)),0.0,1.0)
 		if m.wind<=0:
 			m.atk=.76
-			m.cd = .82 if m.rage else (1.37 if ranged else .98)
+			m.cd = .56 if m.rage else (.82 if m.boss else (1.37 if ranged else .98))
 			var landing=m.get("aim",a.pos) if ranged else a.pos
 			if ranged: event("","","",{"ray":[m.pos+Vector3.UP*1.28,landing+Vector3.UP*1.12,"fire"]})
 			if m.kind in ["plague","cinderlord"]: field_at("",landing,"fire",4+depth*.25)
-			if dist<reach+.19 and line and flat(landing,a.pos)<1.15:
+			if dist<reach+.19 and line and flat(landing,a.pos)<1.15 and absf(m.pos.y-a.pos.y)<(4.0 if ranged else 1.75):
 				var force=m.power*(1.25 if m.rage else 1.0)
 				for limb in ["left_arm","right_arm"]:
 					if limb in lost: force*=.6
@@ -326,7 +379,7 @@ func hurt(id,power,sound="hurt",origin=null,enemy_actor=null):
 	var facing=origin!=null and Vector3.FORWARD.rotated(Vector3.UP,a.yaw).dot((origin-a.pos).slide(Vector3.UP).normalized())>.12
 	var perfect=false
 	if facing and a.guard and a.st>=5 and a.attack<.55 and a.stagger<=0:
-		var shield="shield" in a.worn
+		var shield=R.shielding(a)
 		perfect=a.parry>0
 		a.st=maxf(0,a.st-(4 if perfect else (9 if shield else 15)))
 		n*=maxf(.08,((.15 if a.job==0 else .33) if shield else .67)-.012*a.rank[4])
@@ -346,7 +399,31 @@ func hurt(id,power,sound="hurt",origin=null,enemy_actor=null):
 	a.hurt=.25 if perfect else 1.0
 	grow(id,5,n*.4)
 	event(id,"Parry!" if perfect else "",sound,{"hurt":not perfect})
-	if a.hp<=0: event("",a.tag+" has fallen","roar")
+	if a.hp<=0:
+		a.guard=false
+		a.draw=0.0
+		if online or actors.size()>1: death_cache(a)
+		event("",a.tag+" has fallen","roar")
+
+func death_cache(a):
+	if a.items.is_empty() and a.gold==0 and a.bag==[0,0,0,0]: return
+	prop("chest",a.pos)
+	var box=objects[-1]
+	box.owner_tag=a.tag
+	box.contents=a.items.duplicate()
+	box.coins=a.gold
+	box.supplies=a.bag.duplicate()
+	for key in a.worn.values(): modify(a,Catalog.item(key),-1)
+	a.worn.clear()
+	a.gold=0
+	a.items.clear()
+	a.cells.clear()
+	a.bag=[0,0,0,0]
+	a.wpn=0
+	a.mp=minf(a.mp,R.mp(a))
+	a.st=minf(a.st,R.stamina(a))
+	add_prop(box)
+	event("",a.tag+"’s pack lies where they fell","chest",{"ping":box.pos})
 
 func find_target(a,reach=2.75,arc=.66):
 	var closest = INF
@@ -373,16 +450,16 @@ func find_target(a,reach=2.75,arc=.66):
 
 func strike(id,magic):
 	var a = actors[id]
-	if a.cd>.001: return
+	if a.cd>(.018 if id==me else .045): return
 	var w = a.wpn
 	var s = a.spell
 	var ranged = magic or w in [3,5]
 	if a.guard or a.stagger>0: return
-	var reach=18.0 if ranged else 2.72
+	var reach=18.0 if ranged else (3.18 if R.two_handed(a) else (2.72 if "weapon" in a.worn else 1.9))
 	var i=find_target(a,reach,.965 if ranged else .62)
 	var contact=aim(a,reach)
 	if i>=0 and contact.dist+.18<flat(a.pos,mobs[i].pos): i=-1
-	if magic and s not in a.spells and online: return
+	if magic and s not in a.spells: return
 	if magic:
 		if a.mp<R.cost(a):
 			event(id,"Not enough mana")
@@ -391,6 +468,7 @@ func strike(id,magic):
 			event(id,"Aim at a foe")
 			return
 		a.mp -= R.cost(a)
+		a.mana_wait=1.35
 		a.cast=1.0
 		a.cd=.65
 		event(id,"",R.SPELLS[s])
@@ -408,13 +486,20 @@ func strike(id,magic):
 			event(id,"Veiled in shadow")
 			return
 	else:
+		a.draw=0.0
 		a.attack=1.0
 		a.cd=R.speed(a)
 		event(id,"",R.WEAPONS[w])
 	a.noise=1.55
 	var end=contact.point if i<0 else mobs[i].pos+Vector3.UP*(.42 if mobs[i].kind in ["crawler","rat","spider","leech"] else 1.05)
 	if ranged:
-		var muzzle=a.pos+Vector3.UP*(.95 if a.sneak else 1.32)+Vector3(.21,0,-.42).rotated(Vector3.UP,a.yaw)
+		var eye=a.pos+Vector3.UP*(1.08 if a.sneak else 1.45)
+		var side=-.21 if magic else .21
+		var offset=Vector3(side,-.115,-.52)
+		if w==5 and not magic and a.worn.get("weapon",15)%60!=17:
+			# A fully drawn shaft meets the reticle on the optical axis.
+			offset=Vector3(0,-.011,-.53)
+		var muzzle=eye+offset.rotated(Vector3.RIGHT,a.pitch).rotated(Vector3.UP,a.yaw)
 		event("","","",{"ray":[muzzle,end,R.SPELLS[s] if magic else R.WEAPONS[w]]})
 	if magic and s in [1,2,3]:
 		var at=end
@@ -426,6 +511,9 @@ func strike(id,magic):
 		a.stealth=0.0
 		return
 	var m = mobs[i]
+	if m.kind=="harrow":
+		repel(m,id)
+		return
 	var damage = R.atk(a)
 	if magic:
 		damage = [10,16,12,14,0,9,0][s]+a.stats[3]*2+2*a.rank[8]+a.level
@@ -473,6 +561,7 @@ func strike(id,magic):
 			if b!=m and b.hp>0 and flat(m.pos,b.pos)<(4 if s==3 and magic else 2.25) and world.clear(b.pos,m.pos):
 				if magic and s==3:
 					b.stun=1.1
+					event("","","arc",{"at":b.pos})
 					event("","","",{"ray":[end,b.pos+Vector3.UP,"thunder"]})
 				hit(id,b,roundi(damage*.63),false)
 				left-=1
@@ -489,16 +578,22 @@ func strike(id,magic):
 	hit(id,m,roundi(damage*(1.65 if crit else 1.0)),crit,cut)
 
 func hit(id,m,dmg,crit,limb=""):
-	if m.hp<=0: return
+	if m.hp<=0 or m.kind=="harrow": return
 	if not m.has("lost"): m.lost=[]
-	if limb!="" and not m.boss and m.kind in ["husk","skeleton","plague","flesh","goblin","troll","ogre","crawler"] and limb not in m.lost:
+	var fresh_cut=limb!="" and limb not in m.lost
+	if fresh_cut and not m.boss and m.kind in ["husk","skeleton","plague","flesh","goblin","troll","ogre","crawler"] and limb not in m.lost:
 		if limb=="head" and m.hp<=dmg*1.3:
 			m.lost.append(limb)
 			dmg=maxi(dmg,ceili(m.hp))
 		elif limb!="head" and dmg>=m.max*.15:
 			m.lost.append(limb)
 			m.stun=.47
-	if limb in m.lost: fx("bone" if m.kind=="skeleton" else "sever",m.pos+Vector3.UP*(1.65 if limb=="head" else 1.0),"bone")
+	if fresh_cut and limb in m.lost:
+		if m.kind!="skeleton":
+			m.bleed=4.7
+			m.blood_tick=.55
+			m.cut_by=id
+		fx("bone" if m.kind=="skeleton" else "sever",m.pos+Vector3.UP*(1.65 if limb=="head" else (.48 if "leg" in limb else 1.14)),"bone" if m.kind=="skeleton" else "blood")
 	elif m.hp>dmg: fx("bone" if m.kind in ["skeleton","boneking"] else "blood",m.pos+Vector3.UP*.95)
 	m.hp=maxf(0,m.hp-dmg)
 	m.angry=true
@@ -510,10 +605,11 @@ func hit(id,m,dmg,crit,limb=""):
 	if m.hp>0:
 		if m.boss and not m.rage and m.hp<m.max*.5:
 			m.rage=true
+			m.clock=.2
 			event("",mob_name(m)+" is enraged","roar")
 		return
 	m.fall=0.0
-	if actors[id].race==5: actors[id].hp=minf(R.hp(actors[id]),actors[id].hp+5)
+	if actors[id].hp>0 and actors[id].race==5: actors[id].hp=minf(R.hp(actors[id]),actors[id].hp+5)
 	event("","",m.kind,{"burst":m.pos,"kind":m.kind,"at":m.pos})
 	if m.boss:
 		ward=false
@@ -521,6 +617,7 @@ func hit(id,m,dmg,crit,limb=""):
 		event("","Warden defeated   •   The seal breaks","bell")
 	for pid in actors:
 		var p = actors[pid]
+		if p.hp<=0: continue
 		p.kills+=1
 		p.gold+= (38 if m.boss else rng.randi_range(2,6))+(3 if p.race==8 else 0)
 		if (m.boss or rng.randf()<.31) and p.items.size()<24:
@@ -539,17 +636,33 @@ func hit(id,m,dmg,crit,limb=""):
 		event("","","level",{"finish":"victory"})
 
 func nearby(a,merchant=false):
-	var best = 2.95
-	var selected = -1
-	var front = Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
+	var best=INF
+	var selected=-1
+	var front=Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
 	for i in objects.size():
-		var o = objects[i]
+		var o=objects[i]
+		if o.used or o.get("hostile",false): continue
 		if o.has("panel") and feature_states[o.panel]>0: continue
-		if o.used or (merchant and o.kind not in ["merchant","pedlar","herbalist"]): continue
-		var line = (o.pos-a.pos).slide(Vector3.UP)
-		var dist = line.length()
-		if dist<best and (merchant or front.dot(line.normalized())>.55 or dist<1.0) and world.clear(a.pos,o.pos):
-			best=dist
+		if merchant and o.kind not in ["merchant","pedlar","herbalist"]: continue
+		var line=(o.pos-a.pos).slide(Vector3.UP)
+		var dist=line.length()
+		if dist>2.95 or absf(o.pos.y-a.pos.y)>2.35: continue
+		if o.kind=="chest" and a.pos.y-o.pos.y>1.15 and world.water_depth(o.pos)>2.5: continue
+		var score=dist
+		if not merchant and dist>.38:
+			var tall=o.kind in R.VILLAGERS or o.kind in ["portal","shrine","echo","rest"]
+			var width=.72 if tall else (.56 if o.kind in ["chest","barrel","trap","stash"] else .33)
+			var along=line.dot(front)
+			var side=(line-along*front).length()
+			if along<0 or side>width+dist*.066 or along<dist*.69: continue
+			var height=1.19 if tall else (.12 if o.kind=="trap" else .56)
+			var target=atan2(o.pos.y+height-a.pos.y-(1.08 if a.sneak else 1.45),dist)
+			var pitch=absf(target-a.pitch)
+			var tolerance=atan2(1.16 if tall else .84,dist)+.15
+			if pitch>tolerance: continue
+			score=dist*.14+side/width+pitch*.53
+		if score<best and world.clear(a.pos,o.pos):
+			best=score
 			selected=i
 	return selected
 
@@ -606,6 +719,10 @@ func loot(id,o):
 				event(id,"Your pack is full")
 				return
 			a.items.append(o.item)
+			var found=Catalog.item(o.item)
+			if found.kind=="weapon":
+				var slot=R.WEAPONS.find(found.base)
+				a.gear[slot]=maxi(a.gear[slot],1)
 			msg="Found "+Catalog.item(o.item).name
 		"chest":
 			a.chest=objects.find(o)
@@ -616,12 +733,14 @@ func loot(id,o):
 				if a.opened==0 and depth==1:
 					o.contents[0]=15 if a.wpn!=5 else 0
 					o.contents[1]=18+rng.randi_range(0,9)
+					if a.wpn!=0 or a.worn.get("weapon",0)!=2: o.contents[2]=2
 				if o.get("secret",false): o.coins+=15
 			event(id,"","chest",{"page":"chest","chest":a.chest})
 			return
 		"barrel":
 			var gold = rng.randi_range(3,10)+depth
 			a.gold+=gold
+			fx("break_wood",o.pos+Vector3.UP*.52,"collapse")
 			msg="+%d gold"%gold
 			if a.items.size()<24:
 				var reward=Catalog.roll(rng,depth)
@@ -647,25 +766,32 @@ func loot(id,o):
 	o.used=true
 	event(id,msg,"loot")
 
-func take_chest(id,code):
+func take_chest(id,code,wide=false):
 	var a=actors[id]
-	var idx=int(code/10)
-	var slot=code%10
-	if idx!=a.chest or idx<0 or idx>=objects.size() or (slot>2 and slot!=9): return
+	var idx=int(code/(100 if wide else 10))
+	var slot=code%(100 if wide else 10)
+	var all_items=not wide and slot==9
+	if idx!=a.chest or idx<0 or idx>=objects.size(): return
 	var o=objects[idx]
-	if o.used or o.kind!="chest" or not o.has("contents") or flat(o.pos,a.pos)>3.2 or not world.clear(a.pos,o.pos):
+	if o.used or o.kind!="chest" or not o.has("contents") or o.pos.distance_to(a.pos)>3.2 or (a.pos.y-o.pos.y>1.15 and world.water_depth(o.pos)>2.5) or not world.clear(a.pos,o.pos):
 		event(id,"Chest unavailable","",{"page":"play"})
 		return
+	if not all_items and (slot>=o.contents.size() or o.contents[slot]<0): return
 	var total=o.coins
 	if o.coins>0:
 		a.gold+=o.coins
 		o.coins=0
-		a.opened+=1
-		earn(id,12)
+		if not o.has("owner_tag"):
+			a.opened+=1
+			earn(id,12)
+	if o.has("supplies"):
+		for j in a.bag.size(): a.bag[j]+=o.supplies[j]
+		o.erase("supplies")
+		event(id,"Recovered supplies","loot")
 	var claimed=[]
 	for k in o.contents.size():
 		var key=o.contents[k]
-		if (slot!=9 and slot!=k) or key<0: continue
+		if (not all_items and slot!=k) or key<0: continue
 		if a.items.size()>=24:
 			event(id,"Your pack is full")
 			break
@@ -679,7 +805,7 @@ func take_chest(id,code):
 	var summary="Took "+claimed[0] if claimed.size()==1 else str(claimed.size())+" items" if claimed.size()>1 else ""
 	if total: summary+=("   •   " if summary!="" else "")+"+%d gold"%total
 	if summary!="": event(id,summary,"loot")
-	o.used=o.contents==[-1,-1,-1]
+	o.used=o.contents.all(func(key): return key<0)
 	if o.used:
 		a.chest=-1
 		event(id,"","",{"page":"play"})
@@ -713,6 +839,9 @@ func buy(id,i):
 	if a.gold<price:
 		event(id,"You need more gold")
 		return
+	if i==4 and "weapon" not in a.worn:
+		event(id,"Equip a weapon to temper first")
+		return
 	if i==6 and a.spells.size()==7 or i==5 and a.armor>=12:
 		event(id,"Already mastered")
 		return
@@ -736,6 +865,18 @@ func act(id,cmd,i=0):
 	if a.hp<=0 or i<0: return
 	match cmd:
 		"chest": take_chest(id,i)
+		"take_slot": take_chest(id,i,true)
+		"pickup":
+			if i<objects.size():
+				var o=objects[i]
+				if o.kind in ["potion","coin"] and not o.used and a.pos.distance_to(o.pos)<1.15 and world.clear(a.pos,o.pos): loot(id,o)
+		"move_item":
+			var src=i/100
+			var dest=i%100
+			if src<a.items.size() and dest<24:
+				var grid=R.sync_cells(a)
+				if grid[dest]>=0: a.cells[grid[dest]]=a.cells[src]
+				a.cells[src]=dest
 		"memory":
 			var chapter=int((depth-1)/4)
 			var pos=nearby(a)
@@ -754,6 +895,9 @@ func act(id,cmd,i=0):
 				msg="Memory restored   •   "+Catalog.item(key).name
 			event(id,msg,"secret",{"page":"play"})
 		"Offhand":
+			if R.two_handed(a):
+				event(id,"Both hands are occupied")
+				return
 			a.light=not a.light
 			event(id,"Light raised" if a.light else ("Shield ready" if "shield" in a.worn else "Light concealed"),"guard")
 		"Attack","Cast": strike(id,cmd=="Cast")
@@ -782,13 +926,11 @@ func act(id,cmd,i=0):
 				a.talents-=1
 				a.rank[i]+=1
 		"equip":
-			if i<6 and a.gear[i]>0:
-				if i!=a.wpn: a.worn.erase("weapon")
-				a.wpn=i
-				for key in a.items:
-					var item=Catalog.item(key)
-					if item.kind=="weapon" and item.base==R.WEAPONS[i] and (not a.worn.has("weapon") or item.power>Catalog.item(a.worn.weapon).power):
-						a.worn.weapon=key
+			if i<6:
+				var key=R.weapon_in_pack(a,i)
+				if key<0: return
+				a.worn.weapon=key
+				modify(a,Catalog.item(key),1)
 		"service":
 			if town: service(id)
 		"deposit","take":
@@ -797,7 +939,7 @@ func act(id,cmd,i=0):
 				if cmd=="deposit" and i<a.items.size() and a.stash.size()<24:
 					if a.items[i] in a.worn.values():
 						event(id,"Unequip this first")
-					else: a.stash.append(a.items.pop_at(i))
+					else: a.stash.append(R.remove_item(a,i))
 				elif cmd=="take" and i<a.stash.size() and a.items.size()<24:
 					a.items.append(a.stash.pop_at(i))
 		"expend":
@@ -817,9 +959,9 @@ func use_loot(id,i,cmd):
 	var a=actors[id]
 	var key=a.items[i]
 	var item=Catalog.item(key)
-	var equipped=key in a.worn.values()
+	var equipped=key in a.worn.values() and i==a.items.find(key)
 	if cmd not in ["activate","expend"]:
-		if equipped:
+		if equipped and cmd=="sell":
 			event(id,"Unequip this item first")
 			return
 		if cmd=="sell":
@@ -828,17 +970,31 @@ func use_loot(id,i,cmd):
 				return
 			a.gold+=maxi(1,item.price/2)
 		else:
-			if objects.size()>=80: return
-			prop("drop",a.pos)
+			if objects.size()>=128:
+				event(id,"Too many items on this floor")
+				return
+			if equipped:
+				modify(a,item,-1)
+				a.worn.erase(R.slot_for(item))
+				if item.kind=="weapon": a.wpn=0
+				a.hp=minf(a.hp,R.hp(a))
+				a.mp=minf(a.mp,R.mp(a))
+			var dest=a.pos+Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*1.17
+			prop("drop",dest if world.clear(a.pos,dest) else a.pos)
 			objects[-1].item=key
 			add_prop(objects[-1])
-		a.items.remove_at(i)
+		R.remove_item(a,i)
 		return
 	var slot=R.slot_for(item)
 	if slot!="" and cmd!="expend":
+		if slot=="weapon" and equipped: a.draw=0.0
+		if not equipped and slot in ["shield","light"] and R.two_handed(a):
+			event(id,"Choose a one-handed weapon first")
+			return
 		if slot in a.worn:
 			modify(a,Catalog.item(a.worn[slot]),-1)
 			a.worn.erase(slot)
+			if slot=="weapon": a.wpn=0
 		if not equipped:
 			a.worn[slot]=key
 			if slot=="light": a.light=true
@@ -875,7 +1031,7 @@ func use_loot(id,i,cmd):
 			for m in mobs:
 				if m.hp>0 and flat(m.pos,a.pos)<6 and world.clear(a.pos,m.pos): hit(id,m,n,false)
 	if item.kind!="tool": grow(id,11,1)
-	a.items.remove_at(i)
+	R.remove_item(a,i)
 	event(id,item.name+" used","drink")
 
 func modify(a,item,signum):
@@ -883,7 +1039,16 @@ func modify(a,item,signum):
 		"weapon":
 			if signum>0:
 				a.wpn=R.WEAPONS.find(item.base)
+				a.quick[a.wpn]=item.id
+				a.draw=0.0
+				if R.hands_needed(item)==2:
+					a.worn.erase("light")
+				if R.hands_needed(item)==2 and "shield" in a.worn:
+					modify(a,Catalog.item(a.worn.shield),-1)
+					a.worn.erase("shield")
 				a.gear[a.wpn]=maxi(1,a.gear[a.wpn])
+				a.hp=minf(a.hp,R.hp(a))
+				a.mp=minf(a.mp,R.mp(a))
 		"armor":
 			a.ward+=signum*item.power
 			a.stats[Catalog.TRAITS.find(item.effect)]+=signum*item.tier
@@ -898,7 +1063,8 @@ func service(id):
 	if i<0: return
 	match objects[i].kind:
 		"smith":
-			if a.gold<18: event(id,"You need more gold")
+			if "weapon" not in a.worn: event(id,"Equip a weapon first")
+			elif a.gold<18: event(id,"You need more gold")
 			elif a.trade==depth: event(id,"Harl needs another chapter to cool the forge")
 			else:
 				a.trade=depth
@@ -940,15 +1106,19 @@ func ritual(m,a):
 			for other in actors.values():
 				if other!=a and other.hp>0: targets.append(other.pos)
 			for i in 5: targets.append(goal+Vector3.FORWARD.rotated(Vector3.UP,TAU*i/5.0)*3.8)
+	if m.rage:
+		var side=Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*2.9
+		targets.append(goal+side)
+		targets.append(goal-side)
 	for pos in targets:
 		if world.cells.has(world.cell(pos)):
 			pos.y=world.floor_y(pos)
-			sigils.append({"pos":pos,"time":1.35,"radius":radius,"chill":m.kind=="bogqueen"})
+			sigils.append({"pos":pos,"time":1.05 if m.rage else 1.32,"radius":radius,"chill":m.kind=="bogqueen"})
 	event("","Move out of the blood seals","trap")
 
 
 
-const INTERACT={"door":"Open door","sconce":"Pull iron torch","stone":"Press loose stone","book":"Tug the red volume","wall":"Examine cracked wall"}
+const INTERACT={"chain":"Pull iron chain","skull":"Turn the grinning skull","door":"Open door","sconce":"Pull iron torch","stone":"Press loose stone","book":"Tug the red volume","wall":"Examine cracked wall"}
 
 func trade_price(a,i):
 	var k=nearby(a,true)
@@ -964,7 +1134,7 @@ func interaction(a):
 		var f=world.features[i]
 		if feature_states[i]<=0 or f.kind not in INTERACT: continue
 		var d=(f.pos-a.pos).slide(Vector3.UP)
-		if d.length()>=distance or (front.dot(d.normalized())<.71 and d.length()>.66): continue
+		if d.length()>=distance or (front.dot(d.normalized())<.86 and d.length()>.66): continue
 		if world.clear(a.pos,f.pos,i):
 			distance=d.length()
 			obj=-i-2
@@ -981,6 +1151,7 @@ func prompt(a):
 		if ward: return "Sealed by "+R.WARDENS[(depth-1)/4]
 		if not online: return "Enter Lowtown" if depth%4==0 else "Descend to floor "+str(depth+1)
 	if o.kind=="drop": return "Take "+Catalog.item(o.item).name
+	if o.has("owner_tag"): return "Recover "+o.owner_tag+"’s pack"
 	if o.kind=="chest" and o.has("contents"): return "Search chest"
 	return R.OBJECTS.get(o.kind,o.kind.capitalize())
 
@@ -1035,19 +1206,34 @@ func process_traps(dt):
 			if world.surface(a.pos)=="lava" and a.pos.y-world.floor_y(a.pos)<.26: hurt(id,4 if a.race==9 else 13,"ignite")
 	for o in objects:
 		if o.kind!="trap" or o.used: continue
-		var cycle=fposmod(trap_clock+o.get("phase",0.0),3.2)
-		var amt=clampf((cycle-1.5)/.12,0,1)*clampf((2.51-cycle)/.54,0,1)
-		o.rise=amt if cycle>=1.5 else .12*smoothstep(1.0,1.5,cycle)
-		if cycle<1.58 or cycle>=1.58+dt: continue
-		var near=false
+		# A pressure plate clicks only under weight. A jump clears both
+		# the trigger and the blades. Rearm after the plate is released.
+		var occupied=false
+		for a in actors.values():
+			if a.hp>0 and flat(a.pos,o.pos)<.81 and absf(a.pos.y-o.pos.y)<.21: occupied=true
+		if not occupied:
+			for m in mobs:
+				if m.hp>0 and m.kind not in ["bat","wraith"] and flat(m.pos,o.pos)<.68 and absf(m.pos.y-o.pos.y)<.2:
+					occupied=true
+					break
+		if not o.has("tripped"):
+			o.rise=0.0
+			if not occupied: continue
+			o.tripped=trap_clock
+			o.fired=false
+			event("","","click",{"at":o.pos})
+		var age=trap_clock-o.tripped
+		o.rise=.06+.1*smoothstep(.0,.14,age)+.84*smoothstep(.14,.2,age)
+		o.rise*=1.0-smoothstep(.49,.94,age)
+		if age>=1.52 and not occupied: o.erase("tripped")
+		if age<.17 or o.fired: continue
+		o.fired=true
+		fx("metal",o.pos+Vector3.UP*.19,"spikes")
 		for id in actors:
 			var a=actors[id]
-			var distance=flat(o.pos,a.pos)
-			if distance<10: near=true
-			if distance<.81 and a.pos.y-o.pos.y<.49: hurt(id,11+depth,"trap")
-		if near: fx("metal",o.pos+Vector3.UP*.19,"spikes")
+			if flat(o.pos,a.pos)<.97 and absf(a.pos.y-o.pos.y)<.53: hurt(id,11+depth,"trap")
 		for m in mobs:
-			if m.hp>0 and flat(m.pos,o.pos)<.89: hit(me,m,10+depth,false)
+			if m.hp>0 and flat(m.pos,o.pos)<.91 and absf(m.pos.y-o.pos.y)<.53: hit(me,m,10+depth,false)
 	for i in range(hazards.size()-1,-1,-1):
 		var field=hazards[i]
 		field.life-=dt
@@ -1137,9 +1323,17 @@ func impact(id,data,damage,bow):
 			var o=objects[data.key]
 			if o.kind=="barrel":
 				loot(id,o)
-				fx("wood",point,"wood")
 				return
-			o.hp=maxi(0,o.get("hp",42+depth*4)-damage)
+			if not o.get("hostile",false):
+				o.hostile=true
+				o.get_or_add("home",o.pos)
+				o.cd=.34
+				o.wind=0.0
+				o.atk=0.0
+				event("","The trader draws steel","guard",{"at":o.pos})
+			o.target=id
+			o.hurt=1.0
+			o.hp=maxi(0,o.get("hp",134+depth*12)-damage)
 			o.used=o.hp<=0
 			fx("blood",point,"blood")
 			event(id,"","",{"hit":o.pos,"amount":damage,"crit":false})
@@ -1156,12 +1350,12 @@ func impact(id,data,damage,bow):
 				var at=f.pos+Vector3(sin(f.yaw),0,cos(f.yaw))*.63
 				field_at(id,at,"fire",5+depth)
 				fx("fire",point,"ignite")
-			elif f.kind in ["door","book","sconce","stone","torch"]:
+			elif f.kind in ["door","book","sconce","stone","torch","chain","skull"]:
 				fx("metal" if f.kind!="stone" else "stone",point,"metal")
 			else:
 				var material={"armor_stand":"metal","wall":"stone","urn":"shatter"}.get(f.kind,"wood")
 				feature_states[i]=maxi(0,feature_states[i]-damage)
-				fx(material,point,material)
+				fx(("break_" if feature_states[i]==0 else "")+material,point,"collapse" if material=="wood" and feature_states[i]==0 else material)
 				if feature_states[i]==0:
 					world.update_features(feature_states,0.0)
 					if f.kind=="wall": discovery(id)
@@ -1178,3 +1372,41 @@ func target_limb(a,m):
 	if height<.81: return "left_leg" if side<0 else "right_leg"
 	if absf(side)>.11: return "left_arm" if side<0 else "right_arm"
 	return ""
+
+func repel(m,id):
+	m.target=id
+	m.angry=true
+	m.memory=4.6
+	fx("shadow",m.pos+Vector3.UP*1.18,"harrow")
+	if m.get("warn",-1)<trap_clock:
+		m.warn=trap_clock+5
+		event(id,"It cannot die. Hide in the dark and stay still.")
+
+func merchants(dt):
+	for o in objects:
+		if o.used or not o.get("hostile",false): continue
+		o.hurt=maxf(0,o.hurt-dt*4)
+		o.atk=maxf(0,o.atk-dt*2.7)
+		o.cd=maxf(0,o.cd-dt)
+		o.moving=false
+		if not actors.has(o.target) or actors[o.target].hp<=0:
+			o.wind=0.0
+			continue
+		var a=actors[o.target]
+		var d=flat(a.pos,o.pos)
+		if d>18 or a.stealth>0: continue
+		var direct=world.clear(o.pos,a.pos)
+		o.yaw=atan2(a.pos.x-o.pos.x,a.pos.z-o.pos.z)
+		if o.wind>0:
+			o.wind-=dt
+			o.atk=.72+o.wind*.72
+			if o.wind<=0 and direct and d<2.23 and absf(a.pos.y-o.pos.y)<1.8:
+				hurt(o.target,14+depth*1.21,"hurt",o.pos)
+		elif d<1.75 and direct:
+			if o.cd<=0:
+				o.wind=.38
+				o.cd=1.33
+				event("","","swing",{"at":o.pos})
+		elif flat(o.home,o.pos)<16:
+			if scan<=0 or not o.has("goal"): o.goal=world.next_step(o.pos,a.pos)
+			move_enemy(o,(o.goal-o.pos).slide(Vector3.UP).normalized()*dt*2.94)

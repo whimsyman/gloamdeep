@@ -3,6 +3,9 @@ extends Node3D
 const G = preload("res://world/geometry.gd")
 const T = preload("res://world/tiles.gd")
 const Models = preload("res://models/models.gd")
+const Relics = preload("res://world/relics.gd")
+const HINGE := 0.946
+const OPEN_TIME := 0.57
 const IRON := Color("464051")
 const BLACK := Color("211f29")
 const BRASS := Color("c79050")
@@ -49,7 +52,7 @@ func install(level) -> void:
 			var g := G.new()
 			match f.kind:
 				"door": _door(g)
-				"book","wall","stone","sconce": _secret(g,f.kind)
+				"book","wall","stone","sconce","skull","chain": _secret(g,f.kind)
 				"table": _table(g,f.theme)
 				"chair","bench": _chair(g,f.kind=="bench",f.theme=="throne")
 				"armor_stand": _armor(g)
@@ -57,6 +60,10 @@ func install(level) -> void:
 				"shelf": _shelf(g,f.theme)
 			var model := MeshInstance3D.new()
 			model.mesh = g.mesh()
+			if f.kind=="door":
+				# The leaf is offset from a fixed iron pivot on its left jamb.
+				holder.position-=holder.basis.x*HINGE
+				model.position.x=HINGE
 			holder.add_child(model)
 		if f.kind in ["torch","sconce"]:
 			var torch := _models.make("torch")
@@ -67,8 +74,11 @@ func install(level) -> void:
 			var light := OmniLight3D.new()
 			light.position = torch.position+Vector3(0,1.62,0.57)
 			light.light_color = AMBER
-			light.omni_range = 6.7
-			light.light_energy = 3.64
+			var variation := absf(sin(f.base.x*1.217+f.base.z*3.14))
+			light.omni_range = 4.8+variation*1.56
+			light.light_color=AMBER.lerp(Color("ff6426"),variation*.33)
+			part.power = 2.36+variation*.97
+			light.light_energy = part.power
 			holder.add_child(light)
 			part.lamp = light
 			var glow := MeshInstance3D.new()
@@ -91,7 +101,13 @@ func apply(level, states: Array, dt: float) -> void:
 				level._set_block(i,hp>0)
 				if part.body:
 					part.body.collision_layer = 1 if hp>0 else 0
-				if hp<=0 and f.kind in ["book","stone","sconce","door"]:
+				if hp>0:
+					part.slide=0.0
+					root.rotation.y=f.yaw
+					root.position.y=f.base.y
+				elif f.kind=="door":
+					part.slide = 0.0 if _initial else OPEN_TIME
+				elif f.kind in ["book","stone","sconce","chain","skull"]:
 					part.slide = 0.0 if _initial else 0.52
 				elif hp<=0 and not _initial and not part.torch:
 					_fragments(f)
@@ -99,7 +115,12 @@ func apply(level, states: Array, dt: float) -> void:
 				part.wobble = 0.21
 			part.hp = hp
 		if hp<=0:
-			if part.slide>0:
+			if f.kind=="door":
+				part.slide=maxf(0.0,part.slide-dt)
+				var amount: float=1.0-part.slide/OPEN_TIME
+				root.visible=eye.distance_squared_to(f.base)<950
+				root.rotation.y=f.yaw-PI*.5*smoothstep(0.0,1.0,amount)
+			elif part.slide>0:
 				part.slide = maxf(0.0,part.slide-dt)
 				root.position.y = f.base.y - 3.46*(1.0-part.slide/0.52)
 			else:
@@ -116,7 +137,7 @@ func apply(level, states: Array, dt: float) -> void:
 			part.lamp.visible = eye.distance_squared_to(f.base)<400
 			if part.lamp.visible:
 				_models.animate(part.torch,_t+i,0,0,0)
-				part.lamp.light_energy = 3.65+0.31*sin(phase)+0.17*sin(phase*2.13)
+				part.lamp.light_energy = part.power+0.22*sin(phase)+0.14*sin(phase*2.13)
 	_initial = false
 
 func _fragments(f: Dictionary) -> void:
@@ -143,6 +164,8 @@ func _door(g: G) -> void:
 		g.block(j*0.249-0.8715,1.37,0,0.244,2.74,0.164,OAK*(0.83+0.13*(j%2)),T.WOOD)
 	for y in [0.28,1.11,2.19,2.62]:
 		g.block(0,y,0,1.988,0.139,0.203,IRON)
+		g.block(-HINGE,y,0,0.11,0.214,0.26,BLACK)
+		g.block(-HINGE,y+0.086,0,0.13,0.039,0.277,BRASS)
 		for s in [-1,1]:
 			g.block(s*0.78,y,0,0.062,0.064,0.238,BRASS)
 	g.block(0,2.81,0,1.25,0.23,0.2,WALNUT)
@@ -156,6 +179,26 @@ func _secret(g: G, kind: String) -> void:
 	g.block(0,1.6,0,2,3.2,0.265,ASH,T.WALL)
 	g.block(0,0.15,0.067,2,0.3,0.24,ASH*0.73)
 	match kind:
+		"chain":
+			g.block(0,2.83,0.16,0.51,0.32,0.26,IRON)
+			g.block(0,2.83,0.31,0.22,0.21,0.11,BRASS)
+			Relics.chain(g,0,0.29,2.76,7)
+			for s in [-1,1]:
+				g.block(s*.12,1.46,.29,.044,.25,.082,BRASS)
+				g.block(0,1.46+s*.113,.29,.224,.05,.082,BRASS)
+			g.block(0,1.34,.30,.076,.073,.09,TEAL,T.PLAIN,.51)
+		"skull":
+			var bone:=Color("c6b394")
+			g.block(0,1.62,.155,.77,.85,.119,BLACK)
+			g.block(0,1.67,.267,.46,.37,.22,bone)
+			g.block(0,1.86,.254,.361,.097,.193,bone)
+			g.block(0,1.425,.24,.333,.182,.202,bone*.82)
+			g.block(0,1.557,.382,.072,.083,.028,BLACK)
+			for s in [-1,1]:
+				g.block(.126*s,1.657,.382,.113,.123,.038,BLACK)
+				g.block(.126*s,1.657,.402,.042,.042,.013,TEAL,T.PLAIN,.63)
+			for j in 5:
+				g.block(.060*j-.12,1.481,.361,.049,.101,.054,bone)
 		"book":
 			_shelf(g,"archives")
 			g.block(-0.215,1.62,0.397,0.192,0.36,0.29,RED)

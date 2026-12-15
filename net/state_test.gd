@@ -64,9 +64,16 @@ func _initialize() -> void:
 				m.ticks = 4
 				m.delay = .13
 				m.pos += Vector3(rng.randf(),0,rng.randf())
-			while sim.objects.size()<80:
+			while sim.objects.size()<128:
 				sim.prop("drop",Vector3(rng.randf()*18.0,0,rng.randf()*18.0))
 				sim.objects[-1].item = Catalog.roll(rng,d)
+			for actor in sim.actors.values():
+				sim.prop("chest",actor.pos)
+				var chest=sim.objects[-1]
+				chest.owner_tag=actor.tag
+				chest.contents=actor.items.duplicate()
+				chest.coins=actor.gold
+				chest.supplies=actor.bag.duplicate()
 			var raw = var_to_bytes({"actors":sim.actors,"mobs":sim.mobs,"objects":sim.objects,"features":sim.world.features.map(func(f):return f.hp),"hazards":sim.hazards, "sigils":sim.sigils})
 			largest = maxi(largest,raw.size())
 			hottest = maxi(hottest,raw.compress(FileAccess.COMPRESSION_DEFLATE).size())

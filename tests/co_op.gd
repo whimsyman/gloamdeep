@@ -5,6 +5,7 @@ extends SceneTree
 ## Only the broker is substituted. The actual authenticated room protocol runs.
 
 const Game = preload("res://main.tscn")
+const Checkpoint = preload("res://net/checkpoint.gd")
 var leader
 var friend
 var deadline := 0
@@ -73,7 +74,9 @@ func _instance(slot):
 func _finalize() -> void:
 	for slot in ["host","guest"]:
 		var path := ProjectSettings.globalize_path(profile_root + slot + "/")
-		for file in ["traveller.key","party_host.gd3","party_guest.gd3"]:
+		for n in range(1,Checkpoint.COUNT+1):
+			for kind in ["party_host","party_guest"]: Checkpoint.clear(Checkpoint.path(path,kind,n))
+		for file in ["traveller.key"]:
 			if FileAccess.file_exists(path + file):
 				DirAccess.remove_absolute(path + file)
 		DirAccess.remove_absolute(path)
@@ -110,6 +113,20 @@ func _forward(pressed: bool) -> void:
 	Input.parse_input_event(key)
 	Input.flush_buffered_events()
 
+func _mouse(button:int,pressed:bool):
+	var event=InputEventMouseButton.new()
+	event.button_index=button
+	event.pressed=pressed
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func _pack_click(pos:Vector2,pressed:bool):
+	var event=InputEventMouseButton.new()
+	event.position=pos
+	event.button_index=MOUSE_BUTTON_LEFT
+	event.pressed=pressed
+	friend.get_viewport().push_input(event,true)
+
 
 func _test() -> void:
 	leader = _instance("host")
@@ -127,6 +144,10 @@ func _test() -> void:
 	leader.pref.keys.Forward = KEY_P
 	leader.show_page("online")
 	leader.new_game(true)
+	if leader.screen!="slots":
+		_fail("No co-op slot chooser")
+		return
+	leader.choose_slot(3)
 	leader.seed_text = "740152"
 	leader.confirm_hero()
 	if not await _until("room opened", func(): return leader.screen == "lobby", 22000):
@@ -168,14 +189,46 @@ func _test() -> void:
 	):
 		return
 	var count: int = guest.h.items.size()
+	if not live: leader.room._relay.discard_next=true
 	guest.press("Use")
 	if not await _until("chest opened remotely",func():return friend.screen == "chest" and guest.objects[0].get("contents",[]).size()==3): return
+	await process_frame
+	var chest_button=friend.menu.get_child(-1)
+	var ticks=guest.trap_clock
+	var hp=guest.h.hp
+	var plate=host.objects.size()
+	host.prop("trap",host.actors[id].pos)
+	host.add_prop(host.objects[plate])
+	if not await _until("chest stays focused as a pressure plate injures the guest",func():
+		return guest.trap_clock>ticks+.45 and guest.objects.size()>plate and guest.objects[plate].get("fired",false) and guest.h.hp<hp and is_instance_valid(chest_button) and chest_button==friend.menu.get_child(-1)
+	): return
+	host.objects[plate].used=true
+	guest.action("take_slot",1)
+	if not await _until("guest takes just one slot",func():return guest.objects[0].contents[1]==-1 and guest.h.items.size()==count+1 and friend.screen=="chest"): return
 	guest.action("chest",9)
 	if not await _until("guest opened chest, loot replicated", func():
 		return guest.h.items.size() == count + 3 and guest.h.items == host.actors[id].items and guest.objects[0].used
 	):
 		return
 	friend.show_page("play")
+	friend.show_page("pack")
+	await process_frame
+	_pack_click(Vector2(247,246),true)
+	if not await _until("pointer grabs a guest inventory item",func():return friend.menu.grab_index==1):return
+	var grab_time=guest.trap_clock
+	if not await _until("incoming snapshots preserve a held item",func():return guest.trap_clock>grab_time+.4 and friend.menu.grab_index==1):return
+	_pack_click(Vector2(607,461),false)
+	if not await _until("a guest can move an item to an empty grid cell",func():return guest.h.cells.size()>1 and guest.h.cells[1]==23 and host.actors[id].cells==guest.h.cells): return
+	friend.back()
+	if not live:
+		leader.room._relay.discard_next=true
+		host.event(id,"","",{"page":"skills"})
+		if not await _until("guest receives a lost menu event on the next snapshot",func():return friend.screen=="skills" and not host._waiting_events.has(id)):return
+		friend.back()
+	_mouse(MOUSE_BUTTON_RIGHT,true)
+	if not await _until("guard reaches unfocused host",func():return host.actors[id].guard):return
+	_mouse(MOUSE_BUTTON_RIGHT,false)
+	if not await _until("release guard reaches host",func():return not host.actors[id].guard):return
 	leader.show_page("play")
 	var flip := InputEventKey.new()
 	flip.keycode=KEY_X
@@ -195,6 +248,13 @@ func _test() -> void:
 		return enemy.hp < 180 and enemy.hp == guest.mobs[0].hp
 	):
 		return
+	if not await _until("ready to cast",func():return guest.next_shot<=guest.t and host.actors[id].cd<=.001): return
+	var mana=guest.h.mp
+	guest.press("Cast")
+	if guest.h.mp>=mana:
+		_fail("Guest cast did not immediately predict its mana cost")
+		return
+	if not await _until("mana prediction confirmed by host",func():return guest._outbox.is_empty() and guest.h.mp<mana and absf(host.actors[id].mp-guest.h.mp)<1):return
 	host.earn(id, 65)
 	if not await _until("level and talent point", func(): return guest.h.level == 2 and guest.h.talents == 1):
 		return
@@ -205,12 +265,21 @@ func _test() -> void:
 		return guest.h.talents == 0 and guest.h.rank[0] == rank + 1 and host.actors[id].rank == guest.h.rank
 	):
 		return
+	var carried=guest.h.items.duplicate()
+	var supplies=guest.h.bag.duplicate()
+	var coins=guest.h.gold
 	host.hurt(id, 10000)
 	if not await _until("guest fell", func(): return guest.h.hp <= 0 and host.actors[id].hp <= 0):
 		return
 	host.press("Use")
 	if not await _until("host revived guest", func(): return guest.h.hp > 0 and host.actors[id].hp > 0):
 		return
+	var cache=guest.objects.size()-1
+	if not await _until("guest death cache with items and supplies",func():return guest.h.items.is_empty() and guest.objects[cache].get("contents",[])==carried and guest.objects[cache].supplies==supplies):return
+	guest.action("Use")
+	if not await _until("guest opens own death cache",func():return friend.screen=="chest" and friend.menu.chest_idx==cache):return
+	guest.action("chest",cache*10+9)
+	if not await _until("guest recovers gear, coins and supplies once",func():return guest.h.items==carried and guest.h.bag==supplies and guest.h.gold==coins and guest.objects[cache].used and friend.screen=="play"):return
 	# Stage an opening on the authoritative world and check both collision
 	# systems on the guest, including the physical body behind the mesh.
 	var door: int = host.world.features.find_custom(func(f):return f.kind == "door")
@@ -298,7 +367,11 @@ func _test() -> void:
 	if not leader.can_host_save() or friend.guest_summary().is_empty():
 		_fail("Host or guest checkpoint missing after restart")
 		return
-	leader.resume_party()
+	leader.load_game(true)
+	if not leader.slot_info(3).ok or leader.slot_info(1).exists:
+		_fail("Hosted save went into the wrong slot")
+		return
+	leader.choose_slot(3)
 	if not await _until("host resumed under a new room code",func():return leader.screen == "lobby" and leader.room.code != old_code): return
 	friend.pref.o.name = "Renamed"
 	friend.pref.o.job = 2
@@ -313,6 +386,7 @@ func _test() -> void:
 	if not await _until("saved campaign and hero restored independently of name",func():
 		return friend.screen == "play" and friend.progress.identity == guest_profile and friend.run.depth == 2 and friend.run.h.tag == "Renamed" and friend.run.h.job == 0 and friend.run.h.items == bag and friend.run.h.rank[0] == rank + 1 and friend.progress.campaign == original_campaign
 	):return
+	if not await _late_test(): return
 	friend.show_page("title")
 	leader.show_page("title")
 	# Let Godot's audio mixer retire both worlds' in-flight playback resources.
@@ -322,3 +396,57 @@ func _test() -> void:
 	complete = true
 	print("CO-OP PASS")
 	quit(0)
+
+func _late_test():
+	var host=leader.run
+	var guest=friend.run
+	var id=friend.room.my_id
+	leader.show_page("pause")
+	for m in host.mobs: m.stun=30.0
+	guest.action("equip",5)
+	if not await _until("guest re-equips recovered bow",func():return guest.h.wpn==5 and host.actors[id].wpn==5):return false
+	_mouse(MOUSE_BUTTON_LEFT,true)
+	if not await _until("bow draw reaches host",func():return host.actors[id].draw>.6):return false
+	_mouse(MOUSE_BUTTON_LEFT,false)
+	if not await _until("bow releases once",func():return host.actors[id].attack>.0 and host.actors[id].draw==0):return false
+	var merchant=host.objects[2]
+	var old_position=merchant.pos
+	host.impact(id,{"kind":"object","key":2,"point":merchant.pos},1,false)
+	if not await _until("a hostile trader moves on both maps",func():
+		return guest.objects[2].get("hostile",false) and guest.objects[2].pos.distance_to(old_position)>.18
+	):return false
+	merchant.used=true
+	var victim=host.mobs.find_custom(func(m):return m.kind in ["flesh","goblin","husk","plague","ogre","troll"] and m.hp==m.max)
+	if victim<0:
+		_fail("No test monster on this floor")
+		return false
+	var monster=host.mobs[victim]
+	host.hit(id,monster,ceili(monster.max*.2),false,"left_arm")
+	if not await _until("guest receives limb and bleeding state",func():
+		return "left_arm" in guest.mobs[victim].lost and guest.mobs[victim].get("bleed",0)>0
+	):return false
+	if host.world.dive_loot.is_empty():
+		_fail("No diving pool on this floor")
+		return false
+	var pool=host.world.dive_loot[0]
+	var height=host.world.water_depth(pool)
+	guest.body.position=pool+Vector3.UP*(height-1.45)
+	guest.h.pos=guest.body.position
+	host.actors[id].pos=guest.h.pos
+	guest.send_input()
+	if not await _until("deep-water swimming stays above the old movement height limit",func():
+		return guest.h.swimming and host.actors[id].swimming and host.actors[id].pos.y>pool.y+1.75 and guest.body.position.distance_to(host.actors[id].pos)<.2
+	):return false
+	var dive=InputEventKey.new()
+	dive.keycode=KEY_CTRL
+	dive.physical_keycode=KEY_CTRL
+	dive.pressed=true
+	Input.parse_input_event(dive)
+	Input.flush_buffered_events()
+	var submerged=await _until("diving consumes breath and suppresses sneaking on the host",func():
+		return guest.h.breath<17.8 and host.actors[id].breath<17.8 and not host.actors[id].sneak
+	)
+	dive.pressed=false
+	Input.parse_input_event(dive)
+	Input.flush_buffered_events()
+	return submerged

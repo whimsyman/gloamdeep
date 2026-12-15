@@ -37,11 +37,13 @@ var _ready_for_peers := false
 var _next_ping := 0
 var _join_deadline := 0
 var _can_failover := false
+var _polled_at := -100
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = -100
+	process_physics_priority = -100
 
 
 func host() -> void:
@@ -138,9 +140,20 @@ func _fail(reason: String) -> void:
 	failed.emit(reason)
 
 
+func _physics_process(_delta:float) -> void:
+	# Apply movement and guard changes before the host simulates the tick,
+	# including when no new frame is drawn in a minimized window.
+	_poll()
+
 func _process(_delta: float) -> void:
+	_poll()
+
+func _poll() -> void:
 	if not _relay:
 		return
+	var stamp:=Time.get_ticks_msec()
+	if stamp-_polled_at<4: return
+	_polled_at=stamp
 	var link := _relay
 	link.poll()
 	if link.error:

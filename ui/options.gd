@@ -68,7 +68,7 @@ func settings():
 			text("The PS2 filter deepens shadows and gives the world a coarse, low-resolution finish.\n\nTurn off lens distortion to remove the curved edges, image drift and colour separation.",164,428,467,141,21,PALE,BODY,0,true)
 		if tab==3:
 			line(161,379,935)
-			text("Change keyboard and mouse buttons under Key bindings.\nHold the attack button to keep striking. Scroll to cycle through your weapons.",166,408,930,82,22,PALE,BODY,0,true)
+			text("Change keyboard and mouse buttons under Key bindings.\nHold to strike repeatedly or draw a bow. Release to shoot. Scroll to change weapons.",166,408,930,82,22,PALE,BODY,0,true)
 	line(136,607,1007)
 	btn("Done",954,619,187,43,app.back,true,19,"",SERIF)
 	btn("Reset this tab",137,619,211,43,reset_options)

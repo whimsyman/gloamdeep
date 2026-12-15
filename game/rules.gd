@@ -63,10 +63,10 @@ const WARDEN_TALE=[
 const ITEM_NAMES = ["Healing draught","Mana tonic","Bread","Survey scroll"]
 const WARDENS = ["Sir Corvane","Mother Sallow","Muldrak","Asterion the Lost","Vael Orrin"]
 const BOSS = ["boneking","bogqueen","foreman","minotaur","king"]
-const NAMES = {"flesh":"The Borrowed Body","husk":"Hollow pilgrim","plague":"Plague bearer","crawler":"The Unburied","rat":"Giant rat","goblin":"Goblin scout","skeleton":"Risen guard","spider":"Crypt spider","slime":"Bog ooze","troll":"Cave troll","imp":"Cinder imp","mimic":"Mimic"}
+const NAMES = {"harrow":"The Harrow","flesh":"The Borrowed Body","husk":"Hollow pilgrim","plague":"Plague bearer","crawler":"The Unburied","rat":"Giant rat","goblin":"Goblin scout","skeleton":"Risen guard","spider":"Crypt spider","slime":"Bog ooze","troll":"Cave troll","imp":"Cinder imp","mimic":"Mimic"}
 const ENEMIES = [["rat","skeleton","goblin","spider"],["slime","spider","goblin","skeleton"],["goblin","troll","imp","spider"],["troll","imp","skeleton","slime"],["imp","troll","skeleton","spider"]]
 # Vitality, attack, speed
-const FOES = {"flesh":[56,13,1.78],"husk":[32,9,1.9],"plague":[29,10,2.1],"crawler":[22,7,3.0],"rat":[14,5,2.5],"skeleton":[25,8,1.65],"goblin":[21,7,2.1],"spider":[17,6,2.6],"slime":[28,7,1.3],"troll":[45,13,1.35],"imp":[19,8,1.85],"mimic":[32,11,2.1]}
+const FOES = {"harrow":[800,34,3.8],"flesh":[56,13,1.78],"husk":[32,9,1.9],"plague":[29,10,2.1],"crawler":[22,7,3.0],"rat":[14,5,2.5],"skeleton":[25,8,1.65],"goblin":[21,7,2.1],"spider":[17,6,2.6],"slime":[28,7,1.3],"troll":[45,13,1.35],"imp":[19,8,1.85],"mimic":[32,11,2.1]}
 const PRICES = [10,8,4,17,28,32,35,50]
 const OFFERS = ["Healing draught","Mana tonic","Bread","Survey scroll","Temper held weapon","Reinforce armour","Learn a new spell","Train a skill  +1 point"]
 const DIFFICULTIES = ["Pilgrim","Adventurer","Nightmare"]
@@ -120,7 +120,9 @@ static func create(cfg,loop=0):
 		"pos":Vector3.ZERO,"yaw":0.0,"attack":0.0,"cast":0.0,"hurt":0.0,"cd":0.0,"quest":0,"mapped":false
 	}
 	h.gear[w]=1
-	if job==2: h.gear[5]=1
+	if job==2:
+		h.gear[5]=1
+		h.items.append(15)
 	if job==3: h.spells.append_array([1,2])
 	if job==7: h.spells.append_array([5,6]); h.spell=5
 	if job==9: h.spells.append_array([1,2]); h.spell=1; h.bag[1]+=2
@@ -139,8 +141,19 @@ static func create(cfg,loop=0):
 	return h
 
 static func upgrade(a):
-	var defaults={"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false}
+	var defaults={"quick":[-1,-1,-1,-1,-1,-1],"cells":[],"swimming":false,"draw":0.0,"breath":18.0,"mana_wait":0.0,"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false}
 	a.merge(defaults)
+	if "weapon" not in a.worn: a.wpn=0
+	else: a.quick[a.wpn]=a.worn.weapon
+	if two_handed(a):
+		a.worn.erase("light")
+		if "shield" in a.worn:
+			var shield=Catalog.item(a.worn.shield)
+			a.ward-=shield.power
+			a.stats[Catalog.TRAITS.find(shield.effect)]-=shield.tier
+			a.worn.erase("shield")
+			a.hp=minf(a.hp,hp(a))
+			a.mp=minf(a.mp,mp(a))
 	if a.worn.has("relic"):
 		var key=a.worn.relic
 		var slot=slot_for(Catalog.item(key))
@@ -156,12 +169,61 @@ static func slot_for(item):
 	if item.shape in ["torch","lantern"]: return "light"
 	return ""
 
+# The compact pack remains compatible with early saves. Empty squares are
+# encoded separately so moving something to slot 24 cannot create fake loot.
+static func grid(a):
+	var slots=[]
+	slots.resize(24)
+	slots.fill(-1)
+	var cells=a.get("cells",[])
+	for i in mini(a.items.size(),24):
+		var dest=cells[i] if i<cells.size() else -1
+		if dest<0 or dest>23 or slots[dest]!=-1: dest=slots.find(-1)
+		slots[dest]=i
+	return slots
+
+static func sync_cells(a):
+	var slots=grid(a)
+	a.cells=[]
+	for i in a.items.size(): a.cells.append(slots.find(i))
+	return slots
+
+static func remove_item(a,i):
+	if a.get("cells",[]).size()>i: a.cells.remove_at(i)
+	return a.items.pop_at(i)
+
+static func hands_needed(item):
+	return 2 if item.kind=="weapon" and (item.base=="bow" or item.shape in ["greatsword","greataxe"]) else 1
+
+static func two_handed(a):
+	return a.wpn==5 or a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5]
+
+static func weapon_in_pack(a,family):
+	var saved=a.quick[family] if "quick" in a else -1
+	if saved>=0 and saved%Catalog.PER_TIER/3==family and saved in a.items: return saved
+	var best=-1
+	for key in a.items:
+		if key%Catalog.PER_TIER/3==family and family<6:
+			if best<0 or Catalog.item(key).power>Catalog.item(best).power: best=key
+	return best
+
+static func burning(a):
+	return a.light and not two_handed(a) and not a.swimming
+
+static func shielding(a):
+	return "shield" in a.worn and not two_handed(a)
+
 static func appearance(a):
 	var offhand="torch"
 	if a.worn.has("light"): offhand=Catalog.item(a.worn.light).shape
-	if not a.light:
+	if not burning(a):
 		offhand=Catalog.item(a.worn.shield).shape if "shield" in a.worn else "none"
-	return {"palette":a.palette,"face":a.face,"worn":a.worn.duplicate(),"guard":"shield" in a.worn,
+	var outfit=a.worn.duplicate()
+	if two_handed(a):
+		outfit.erase("shield")
+		outfit.erase("light")
+		offhand="none"
+	return {"palette":a.palette,"face":a.face,"worn":outfit,"guard":shielding(a),"two_handed":two_handed(a),"unarmed":"weapon" not in a.worn,
 		"offhand":offhand,"spell":SPELLS[a.spell],"race":RACES[a.race]}
 
 static func hp(h): return 48 + 6*h.stats[2] + 5*(h.level-1) + h.rank[5]*2 + mini(h.loop,5)*4 + (12 if h.rank[5]>=5 else 0)
@@ -175,8 +237,12 @@ static func atk(h):
 	var w = h.wpn
 	var base = POWER[w] + (h.stats[3] if w==3 else (h.stats[4] if w==5 else h.stats[0]))*.9 + (h.gear[w]-1)*2
 	if "weapon" in h.worn: base+=Catalog.item(h.worn.weapon).power
+	if h.wpn!=5 and two_handed(h): base*=1.6
+	if not h.worn.has("weapon"): return maxi(2,2+h.stats[0]/2)
 	return roundi((base + h.level*.8) * (1+.045*h.rank[SCHOOLS[w]]) * (1.35 if h.job==1 and h.hp<hp(h)*.5 else 1.0))
-static func speed(h): return SPEED[h.wpn]/(1+minf(.68,.028*h.stats[1])+(.22 if h.job==3 and h.wpn==3 else 0.0))
+static func speed(h):
+	var weight=1.39 if h.wpn!=5 and two_handed(h) else (.91 if h.worn.get("weapon",-1)%60==0 else 1.0)
+	return SPEED[h.wpn]*weight/(1+minf(.68,.028*h.stats[1])+(.22 if h.job==3 and h.wpn==3 else 0.0))
 static func fill(h):
 	h.hp = float(hp(h))
 	h.mp = float(mp(h))

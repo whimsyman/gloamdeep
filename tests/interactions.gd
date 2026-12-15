@@ -19,7 +19,7 @@ func _initialize():
 
 func _finalize():
 	var path=ProjectSettings.globalize_path(folder)
-	for file in ["preferences.cfg","history.cfg","expedition.gd3","expedition.gd3.tmp"]:
+	for file in ["preferences.cfg","history.cfg","expedition.gd3","expedition.gd3.tmp","expedition.gd3.bak"]:
 		if FileAccess.file_exists(path+file): DirAccess.remove_absolute(path+file)
 	DirAccess.remove_absolute(path)
 
@@ -79,6 +79,9 @@ func begin():
 	if not furnishings(): return
 	if not await passages(): return
 	if not elements(): return
+	if not equipment(): return
+	if not spell_costs(): return
+	if not await ally_pack(): return
 	app.queue_free()
 	await create_timer(.4).timeout
 	print("INTERACTIONS PASS")
@@ -88,6 +91,12 @@ func partial_chest():
 	var chest=first("chest")
 	var index=r.objects.find(chest)
 	stage(chest.pos+Vector3.BACK*1.25)
+	r.h.yaw=PI*.5
+	if not check(r.nearby(r.h)!=index,"Looking across the room hides the chest prompt"): return false
+	r.h.yaw=0
+	r.h.pitch=1.11
+	if not check(r.nearby(r.h)!=index,"Looking up hides the chest prompt"): return false
+	r.h.pitch=0
 	r.action("Use")
 	await process_frame
 	await process_frame
@@ -268,7 +277,7 @@ func allies_and_villagers():
 	r.h.cd=0.0
 	r.action("Attack")
 	if not check(seller.hp<hp and not seller.used,"Villager can take damage and remain available"): return false
-	for j in 8:
+	for j in 20:
 		if seller.used: break
 		r.h.cd=0.0
 		r.action("Attack")
@@ -323,7 +332,7 @@ func passages():
 			r.build_floor(true)
 		for i in r.world.features.size():
 			var f=r.world.features[i]
-			if f.kind not in ["door","book","sconce","stone","wall"] or f.kind in tested: continue
+			if f.kind not in ["door","book","sconce","stone","wall","chain","skull"] or f.kind in tested: continue
 			var start=r.world.center(f.block)
 			var end=r.world.center(f.other)
 			var collider=r.world._fittings._parts[i].body
@@ -347,8 +356,8 @@ func passages():
 			await process_frame
 			if not check(app.screen=="chest" and app.menu.chest_idx==index and r.objects[index].coins>15,"Open bonus chest behind "+f.kind): return false
 			app.back()
-		if tested.size()==5: break
-	return check(tested.size()==5,"All four secrets and a normal door")
+		if tested.size()==7: break
+	return check(tested.size()==7,"All six secrets and a normal door")
 
 func elements():
 	r.depth=2
@@ -395,3 +404,99 @@ func elements():
 	r.field_at(r.me,r.h.pos,"fire",5)
 	r.field_at(r.me,r.h.pos,"ice",5)
 	return check(r.hazards.size()==1 and r.hazards[0].kind=="ice","Opposing fire and frost fields cancel on dry ground")
+
+func equipment():
+	r.depth=1
+	r.build_floor(true)
+	stage(r.world.spawn)
+	var a=r.h
+	a.items=[0,2,26,15,27]
+	a.cells=[]
+	a.worn={"weapon":0}
+	a.wpn=0
+	a.ward=0
+	a.light=true
+	r.action("activate",2)
+	var short_damage=R.atk(a)
+	var delay=R.speed(a)
+	if not check(R.shielding(a) and not R.two_handed(a),"Shortsword allows a shield"): return false
+	r.action("activate",1)
+	if not check(a.worn=={"weapon":2} and a.ward==0 and R.two_handed(a) and not R.burning(a),"Greatsword occupies both hands and clears shield bonuses"): return false
+	if not check(R.atk(a)>short_damage and R.speed(a)>delay,"The greatsword hits harder and swings slower"): return false
+	r.action("activate",4)
+	r.action("Offhand")
+	if not check("shield" not in a.worn and R.appearance(a).offhand=="none","Cannot ready a shield or light with a heavy weapon"): return false
+	r.action("equip",5)
+	r.action("equip",0)
+	if not check(a.worn.weapon==2,"Quick slot remembers the selected blade"): return false
+	r.action("activate",0)
+	r.action("equip",5)
+	r.action("equip",0)
+	if not check(a.worn.weapon==0,"Quick swap returns to the chosen one-handed weapon"): return false
+	r.action("drop",0)
+	if not check("weapon" not in a.worn and r.objects[-1].item==0 and r.prompt(a)=="Take "+Catalog.item(0).name,"Dropping the held item releases the grip and shows a prompt"):return false
+	r.action("Use")
+	if not check(a.items.back()==0 and r.objects[-1].used,"Pick up the dropped blade"):return false
+	r.action("activate",a.items.size()-1)
+	r.action("move_item",23)
+	r.action("move_item",100+23)
+	return check(a.cells[1]==23 and a.cells[0]==1 and a.worn.weapon==0,"Swap occupied grid cells without changing the equipped item")
+
+func spell_costs():
+	var a=r.h
+	a.spells=[0,1,2,3,4,5,6]
+	var m=r.mobs[0]
+	m.pos=a.pos+Vector3.FORWARD*2.32
+	m.hp=2000
+	m.max=2000
+	m.angry=true
+	for s in a.spells:
+		a.spell=s
+		a.mp=R.cost(a)-.1
+		a.cd=0
+		a.cast=0
+		var before=m.hp
+		r.action("Cast")
+		if not check(a.mp==R.cost(a)-.1 and a.cd==0 and a.cast==0 and m.hp==before,"Reject "+R.SPELLS[s]+" below mana cost"):return false
+		a.mp=R.cost(a)
+		r.action("Cast")
+		if not check(a.mp==0 and a.cd>0 and a.mana_wait>1 and a.cast==1,"Charge exactly once for "+R.SPELLS[s]):return false
+	a.stealth=0
+	r.tick(STEP)
+	if not check(a.mp==0,"Mana has a recovery delay"):return false
+	a.bag[1]=1
+	r.action("Quick mana")
+	return check(a.mp>0 and a.bag[1]==0,"Mana tonic restores spent magic")
+
+func ally_pack():
+	var a=r.h
+	var ally=R.create(app.pref.o)
+	ally.tag="Corin"
+	ally.pos=r.world.spawn+Vector3.RIGHT*1.24
+	for i in range(ally.items.size(),24): ally.items.append(60+i)
+	var saved=ally.items.duplicate()
+	var coins=ally.gold+a.gold
+	var tonics=a.bag[1]+ally.bag[1]
+	r.actors["guest"]=ally
+	r.hurt("guest",1000)
+	var idx=r.objects.size()-1
+	var box=r.objects[idx]
+	r.hurt("guest",1000)
+	if not check(r.objects.size()==idx+1 and ally.items.is_empty() and ally.gold==0 and ally.worn.is_empty() and box.contents==saved,"A fallen ally drops one chest including equipment"):return false
+	stage(ally.pos+Vector3.BACK*.8)
+	r.action("Use")
+	if not check(ally.hp>0,"Revive the companion without cloning items"): return false
+	r.action("Use")
+	await process_frame
+	await process_frame
+	if not check(app.screen=="chest" and app.menu.chest_idx==idx,"Companion can open another player's chest"): return false
+	r.action("take_slot",100*idx+23)
+	r.action("take_slot",100*idx+23)
+	if not check(a.items.back()==saved[23] and a.items.count(saved[23])==1 and box.contents[23]==-1 and a.gold==coins and a.bag[1]==tonics,"Last slot and supplies transfer once, including repeated input"):return false
+	r.action("chest",idx*10+9)
+	if not check(a.items.size()==24 and not box.used,"Full packs leave unclaimed gear in the cache"):return false
+	app.back()
+	ally.chest=idx
+	r.action("chest",idx*10+9)
+	r.take_chest("guest",idx*10+9)
+	return check(box.used and ally.items.size()==5,"A second party member can recover the rest")

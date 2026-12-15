@@ -1,10 +1,13 @@
 extends RefCounted
-## Host and guest checkpoints are independent of the solo slot. The host
+## Hosted and guest checkpoints are independent of solo saves. The host
 ## owns every hero. A returning guest proves identity, never submits stats.
 
 const R = preload("res://game/rules.gd")
+const Checkpoint = preload("res://net/checkpoint.gd")
 const FORMAT = 1
 var folder := ""
+var slot := 1
+var guest_slot := 1
 var campaign := ""
 var profiles := {} # room peer id -> public key fingerprint
 var parked := {}   # fingerprint -> last state for offline party members
@@ -12,7 +15,6 @@ var pending := {}
 var identity := ""
 var _key: CryptoKey
 var _crypto := Crypto.new()
-var _summary := {}
 
 
 func leader_id() -> String:
@@ -78,43 +80,24 @@ func new_campaign() -> void:
 	campaign = _crypto.generate_random_bytes(16).hex_encode()
 
 
+func _kind(host:bool) -> String:
+	return "party_host" if host else "party_guest"
+
 func _path(host: bool) -> String:
-	return folder + ("party_host.gd3" if host else "party_guest.gd3")
+	return Checkpoint.path(folder,_kind(host),slot if host else guest_slot)
 
 
 func _load(host: bool) -> Dictionary:
-	if not FileAccess.file_exists(_path(host)):
-		return {}
-	var f := FileAccess.open(_path(host), FileAccess.READ)
-	if not f or f.get_length() > 8388608:
-		return {}
-	var save = f.get_var(false)
-	if not save is Dictionary or save.get("format") != FORMAT or save.get("host") != host:
-		return {}
-	var state = save.get("state")
-	if not state is Dictionary or state.get("version") != 3 or not state.get("actors") is Dictionary:
-		return {}
-	if not state.actors.has(save.get("me")) or not state.get("campaign") is String:
-		return {}
-	if not save.get("profiles") is Dictionary or not save.get("parked") is Dictionary:
-		return {}
-	for field in ["depth","seed","objects","mobs","ward","town","diff"]:
-		if not state.has(field):
-			return {}
-	return save
-
-
-func _label(state: Dictionary, id: String) -> String:
-	var actor: Dictionary = state.actors[id]
-	var location := "Lowtown" if state.town else "Floor %d" % state.depth
-	return "%s  •  Lv %d  •  %s" % [actor.tag, actor.level, location]
+	return Checkpoint.read(_path(host),_kind(host))
 
 
 func summary(host: bool) -> String:
-	if not _summary.has(host):
-		var save := _load(host)
-		_summary[host] = "" if save.is_empty() else _label(save.state, save.me)
-	return _summary[host]
+	var latest := {}
+	for n in range(1,Checkpoint.COUNT+1):
+		var row := Checkpoint.describe(Checkpoint.path(folder,_kind(host),n),_kind(host))
+		if row.ok and (latest.is_empty() or row.time>latest.time): latest=row
+	if latest.is_empty(): return ""
+	return "%s%s  •  Lv %d  •  %s" % ["" if host else "Last guest   /   ",latest.name,latest.level,latest.where]
 
 
 func write(run) -> bool:
@@ -126,28 +109,13 @@ func write(run) -> bool:
 		"format": FORMAT, "host": run.host, "me": run.me, "state": state,
 		"profiles": profiles if run.host else {}, "parked": parked if run.host else {}
 	}
-	var path := _path(run.host)
-	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
-	if not f:
-		return false
-	f.store_var(save)
-	f.flush()
-	var success := f.get_error() == OK
-	f.close()
-	if not success:
-		return false
-	var absolute := ProjectSettings.globalize_path(path)
-	if DirAccess.rename_absolute(absolute + ".tmp", absolute) != OK:
-		return false
-	_summary[run.host] = _label(state, run.me)
-	return true
+	return Checkpoint.write(_path(run.host),_kind(run.host),save)
 
 
 func finish(host: bool) -> void:
 	var save := _load(host)
 	if not save.is_empty() and save.state.campaign == campaign:
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(_path(host)))
-		_summary.erase(host)
+		Checkpoint.clear(_path(host))
 	clear_session()
 
 
@@ -168,8 +136,20 @@ func restore_host() -> bool:
 
 
 func guest_map(state: Dictionary) -> Dictionary:
-	var save := _load(false)
 	campaign = state.campaign
+	# Guests do not need a slot prompt. Rejoin the matching campaign, then
+	# prefer an empty local entry before recycling the oldest map.
+	var oldest := INF
+	for n in range(1,Checkpoint.COUNT+1):
+		var kind:=_kind(false)
+		var row:=Checkpoint.describe(Checkpoint.path(folder,kind,n),kind)
+		if row.get("campaign","")==campaign:
+			guest_slot=n
+			break
+		if row.time<oldest:
+			oldest=row.time
+			guest_slot=n
+	var save := _load(false)
 	if not save.is_empty() and save.state.campaign == campaign and save.state.depth == state.depth and save.state.town == state.town:
 		return save.state.get("seen", {})
 	return {}
@@ -212,14 +192,17 @@ func revive(id: String, cfg: Dictionary, state: Dictionary) -> Dictionary:
 		actor.guard = false
 		actor.sneak = false
 		actor.sprint = false
+		actor.draw = 0.0
+		actor.shop = -1
+		actor.chest = -1
 		if record.depth == state.depth and record.town == state.town:
 			# Damage-over-time credit and boss targets used the last session's IDs.
-			for m in state.mobs:
-				for field in ["source","target"]:
+			for m in state.mobs + state.objects:
+				for field in ["source","target","cut_by"]:
 					if m.get(field) == record.id:
 						m[field] = id
 			for zone in state.get("sigils",[]) + state.get("hazards",[]):
-				for field in ["source","owner","target"]:
+				for field in ["id","source","owner","target"]:
 					if zone.get(field) == record.id:
 						zone[field] = id
 			return actor

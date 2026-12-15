@@ -14,6 +14,7 @@ const AMBIENT_EVENTS := {
 	"village":["door","bell"]
 }
 const EFFECTS := [
+	"click","harrow","swim","dive","draw","arc","carapace","collapse",
 	"hover","select","step","step1","step2","step3","jump","land","splash","drink",
 	"level","loot","bell","wood","stone","metal","blood","bone","door","secret","chest",
 	"shatter","ice","ignite","parry","spikes","trap","guard","hit","hurt","swing",
@@ -70,6 +71,9 @@ func score(dungeon):
 	song.stream.loop = true
 	volume()
 	song.play()
+	if dungeon:
+		# Preload attack samples together during floor setup, never in the hit loop.
+		for id in EFFECTS: _clip(id)
 
 func ambient(region: String) -> void:
 	var track: String = BEDS.get(region,"crypt")
@@ -120,6 +124,7 @@ func _clip(id: String) -> AudioStream:
 	if id=="step":
 		_step = (_step+_rng.randi_range(1,3))%4
 		if _step: id += str(_step)
+	if id in ["crystalspider","spider","scarab"]: id="carapace"
 	if not id in EFFECTS:
 		id = "roar"
 	if not samples.has(id):

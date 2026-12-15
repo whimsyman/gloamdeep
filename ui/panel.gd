@@ -24,6 +24,7 @@ var highlighted=-1
 var first_button
 var wait_key=""
 var dirty=false
+var last_hover=-500
 
 func place(v,x,y,w,h,root=self):
 	root.add_child(v)
@@ -89,7 +90,10 @@ func btn(s,x,y,w,h,fn,chosen=false,fs=21,glyph="",font=BODY):
 	v.add_theme_stylebox_override("disabled",skin(Color("181613"),Color("343027"),1,pad))
 	v.add_theme_stylebox_override("focus",skin(Color.TRANSPARENT,Color("ad8c59"),1))
 	v.mouse_entered.connect(func():
-		if not v.disabled: app.audio.play("hover",.36))
+		var now=Time.get_ticks_msec()
+		if not v.disabled and now-last_hover>80:
+			app.audio.play("hover",.26)
+			last_hover=now)
 	v.pressed.connect(func():
 		app.audio.play("select",.57)
 		fn.call())
@@ -220,10 +224,9 @@ func _draw():
 	draw_line(point-Vector2(36,0),point+Vector2(12,0),GOLD,1.2,true)
 
 func thumbnail(item,x,y,size,parent):
-	if DisplayServer.get_name()=="headless":
-		icon(item.base,x,y,size,parent).texture=G.loot(item)
-	else:
-		model_view(app.loot.model(item),x,y,size,size,true,true,parent)
+	var thumb=icon("star",x,y,size,parent)
+	thumb.texture=G.loot(item)
+	thumb.texture_filter=TEXTURE_FILTER_LINEAR
 
 func title_y():
 	return 270 if app.can_continue() else 287

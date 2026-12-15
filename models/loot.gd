@@ -1,7 +1,7 @@
 extends "res://models/models.gd"
 ## Faceted miniatures for the pack, vendors and dropped loot. Reuse Models'
-## indexed mesh builder and paint finish. A cached mesh has one draw call,
-## independent of the number of rivets, inlays or other small details.
+## indexed mesh builder and paint finish. Archery equipment separates the
+## string and projectile so a held bow can replace them with live joints.
 
 var _grade: int
 var _tone: String
@@ -37,8 +37,12 @@ func model(item: Dictionary) -> Node3D:
 			_: _loot_relic(shape)
 		_bake(id)
 	var node := _spawn(id, shape)
+	node.set_meta("base",item.get("base",shape))
 	var body: MeshInstance3D = node.get_meta("rig").body
 	var bounds := body.mesh.get_aabb()
+	if node.get_meta("rig").has("tackle"):
+		# Tackle inherits the whole stock transform. Center the union once.
+		bounds = bounds.merge(node.get_meta("rig").tackle.mesh.get_aabb())
 	body.position = -bounds.get_center()
 	var span := maxf(bounds.size.y, Vector2(bounds.size.x, bounds.size.z).length())
 	body.get_parent().scale = Vector3.ONE * (1.5 / span)
@@ -138,7 +142,7 @@ func _loot_blade(shape: String) -> void:
 	var length: int = {"sword":19,"saber":17,"greatsword":24,"knife":7,"dagger":10,"kukri":11}[shape]
 	var w: float = {"sword":3.6,"saber":2.5,"greatsword":5.1,"knife":2.2,"dagger":3.1,"kukri":3.8}[shape]
 	var guard := w + (_grade*0.26 if shape != "knife" else -0.7)
-	_loot_grip(9 if shape == "greatsword" else 6)
+	_loot_grip(11.6 if shape == "greatsword" else 6)
 	for s in [-1,1]:
 		_tube(Vector3.ZERO,Vector3(guard*s,0.46,0),1.11,0.59,BRONZE,0,8)
 		_tube(Vector3(0,0.44,0),Vector3(guard*s,0.73,0),0.79,0.43,_trim,0,7)
@@ -170,7 +174,7 @@ func _loot_blade(shape: String) -> void:
 
 func _loot_hafted(shape: String) -> void:
 	var reach := 16 if shape == "greataxe" else 8 if shape == "hatchet" else 12
-	_loot_grip(7)
+	_loot_grip(11.6 if shape=="greataxe" else 7)
 	_box(0,reach*0.5,0,1.76,reach,1.86,WOOD)
 	for i in _grade:
 		_box(0,reach-3.1-i*1.11,0,2.05,0.51,2.15,_trim)
@@ -238,12 +242,14 @@ func _loot_archery(shape: String) -> void:
 			_tube(Vector3(0,8.51,0),Vector3(5.81*s,7.42,0),1.18,1.03,_metal)
 			_tube(Vector3(5.81*s,7.42,0),Vector3(9.14*s,5.34,0),1.04,0.79,_metal)
 			_tube(Vector3(9.14*s,5.34,0),Vector3(11.87*s,2.41,0),0.78,0.37,_trim)
-			_tube(Vector3(11.87*s,2.41,0),Vector3(0,0.48,1.87),0.14,0.15,LINEN)
 			_orb(9.14*s,5.34,0,1.69,1.69,1.64,_trim)
 			_orb(s*1.62,4.11,0,0.81,3.38,2.9,_trim)
+		_loot_seal(0,-3.37,1.46,1.06)
+		_part("tackle",0,0,0,"body")
+		for s in [-1,1]:
+			_tube(Vector3(11.87*s,2.41,0),Vector3(0,0.48,1.87),0.14,0.15,LINEN)
 		_tube(Vector3(0,0.48,1.87),Vector3(0,11.87,1.87),0.33,0.32,WOOD)
 		_tube(Vector3(0,11.43,1.87),Vector3(0,14.46,1.87),1.03,0.01,_edge,0,5)
-		_loot_seal(0,-3.37,1.46,1.06)
 	else:
 		var h := 17.61 if shape=="longbow" else 14.68
 		_tube(Vector3(0,-3.51,0),Vector3(0,3.51,0),0.94,0.89,LEATHER,0,8)
@@ -253,6 +259,8 @@ func _loot_archery(shape: String) -> void:
 				_tube(pts[j],pts[j+1],0.93-j*0.12,0.835-j*0.12,WOOD if j<3 else _metal,0,8)
 			for i in _grade: _orb(i*0.16,s*(3.33+i*0.85),0,2.03-i*0.077,0.48,2.11-i*0.08,_trim)
 			_orb(6.47,h*s,0,1.18,1.17,1.11,_trim)
+		_part("tackle",0,0,0,"body")
+		for s in [-1,1]:
 			_tube(Vector3(6.47,h*s,0),Vector3(6.47,1.11,1.09),0.09,0.1,LINEN,0,5)
 		_tube(Vector3(6.47,1.11,1.09),Vector3(-12,1.11,1.09),0.24,0.22,WOOD)
 		_tube(Vector3(-11.53,1.11,1.09),Vector3(-14.73,1.11,1.09),0.97,0.03,_edge,0,5)

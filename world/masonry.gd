@@ -23,6 +23,7 @@ const BRASS := Color("cca25f")
 const OAK := Color("855032")
 const COAL := Color("302632")
 const AMBER := Color("ff9745")
+const TEAL_GLASS := Color("65e4d9")
 
 var _rng := RandomNumberGenerator.new()
 var _wall: Color
@@ -42,6 +43,12 @@ var _refresh := 0.0
 var _time := 0.0
 var _level
 var _busy := {}
+var _water: Geometry
+var _env: Environment
+var _mist: Color
+var _air: Color
+var _underwater := false
+var _horizon := 25.0
 
 func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 	_rng.seed = art_seed
@@ -54,6 +61,7 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 	_mine = _name in ["Hollow Mines", "Clockwork Forge"]
 	_wet = _cave or _name == "Flooded Cistern"
 	_hell = _name == "Burning Deep"
+	if _wet: _water=Geometry.new()
 	var palette: Array = PALETTE[_name]
 	_wall = Color(palette[0])
 	_floor = Color(palette[1])
@@ -71,17 +79,21 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 		var p: Vector3 = level.center(c)
 		var id: int = chamber.get(c, -1)
 		var high := id >= 0
-		var h := 5.0 if high else 3.2
 		var slope: Vector3 = level.ramps.get(c,Vector3.ZERO)
 		var rise := slope.length()
 		var base := p - Y*rise
-		h += rise*2.0
+		var top: float=level.ceiling_y(c)
+		var h := top-base.y
 		var nave := c.x == 0 and c.y <= 1 and c.y >= -8
 		var mask := 0
 		for i in 4:
 			if not level.cells.has(c + [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN][i]):
 				mask |= 1 << i
 		_tile(g, p, h, nave, id, mask, slope, c)
+		if high and c not in level.wing and c not in level.diving_pool:
+			_dress(g,c,p,h,id)
+		if c in level.diving_pool and p in level.dive_loot:
+			_lamp(p+Y*1.55,Color("3bcadc"),3.32,6.44,0.78)
 		if not level.wing.is_empty() and p==level.wing_end:
 			g.align(p)
 			g.face(p+Y*0.014,X*1.88,-Z*1.88,Color.WHITE,Tiles.GLYPH,Vector2.ONE,0.76)
@@ -95,43 +107,62 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 			g.align(base + dir, -dir)
 			if not level.cells.has(n):
 				_edge(g, h, id, c, d)
-			elif high and not chamber.has(n):
-				if level._panels.has(n):
-					g.face(g.world(0,4.1,0),g.right*2,Y*1.8,_wall,Tiles.WALL,Vector2(1,0.9),0,1,0.5)
-				else:
+			else:
+				if c in level.diving_pool and n in level.diving_pool:
+					# The entire swimming chamber shares a single high vault.
+					continue
+				# Close both sides of a lintel, even beside an uphill ramp.
+				var opening: float=level.ceiling_y(n)
+				if high!=chamber.has(n):
+					opening=level.center(c if high else n).y+3.2
+				var gap:=top-opening
+				if gap>.0001:
+					g.face(g.world(0,h-gap*.5,0),g.right*2,Y*gap,_wall*.83,Tiles.WALL,Vector2(1,gap/2),0,1,.58)
+				if high and not chamber.has(n) and not level._panels.has(n):
 					_arch(g, id)
 					if p==level.wing_start and level.wing.has(n):
 						_sanctuary_gate(g)
-			elif not high and not chamber.has(n):
-				var other_slope: Vector3 = level.ramps.get(n,Vector3.ZERO)
-				var gap: float = base.y+h-level.center(n).y-other_slope.length()-3.2
-				if gap>0.001:
-					g.face(g.world(0,h-gap/2,0),g.right*2,Y*gap,_wall*0.59,Tiles.WALL,Vector2(1,gap/2))
+					if n in level.diving_pool:
+						_lamp(g.world(0,2.7,0.45),Color("5cc8cd"),2.0,5.5,0.79)
+						for s in [-1,1]:
+							g.block(s*.9,1.52,.26,.121,.37,.086,TEAL_GLASS,Tiles.PLAIN,.78)
 		if c == Vector2i(0, -5):
-			_lamp(p + Y * 2.3, _accent, 3.0, 7.4, 0.0)
+			_lamp(p + Y * 2.3, _accent, 2.28, 6.7, 0.0)
 	for chunk: Geometry in chunks.values():
 		var piece := MeshInstance3D.new()
 		piece.mesh = chunk.mesh()
 		piece.visibility_range_end = 32.0
 		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(piece)
+	if _water and not _water._verts.is_empty():
+		var pool := MeshInstance3D.new()
+		pool.mesh=_water.mesh()
+		pool.material_override=ShaderMaterial.new()
+		pool.material_override.shader=preload("res://world/water.gdshader")
+		pool.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(pool)
+	_water = null
 	_level = null
 
 func _atmosphere(mist: Color, ambient: Color) -> void:
 	var env := Environment.new()
+	_env=env
+	_mist=mist.darkened(.27 if _wet else .36)
+	_air=ambient
+	_horizon=20.0 if _wet else (21.5 if _hell else 24.5)
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = mist
+	env.background_color = _mist
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = ambient
-	env.ambient_light_energy = 0.41
+	env.ambient_light_energy = .27 if _wet else (.23 if _hell or _mine else .255)
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_depth_begin = 1.0
-	env.fog_depth_end = 25.0
+	env.fog_depth_end = _horizon
 	env.fog_depth_curve = 1.27
 	env.fog_density = 1.0
-	env.fog_light_color = mist
-	env.fog_light_energy = 0.8
+	env.fog_light_color = _mist
+	env.fog_light_energy = 0.74
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
@@ -171,6 +202,50 @@ func _drift() -> void:
 	_motes.position.y = 3.97 if ice else 0.32 if _hell else 1.79
 	add_child(_motes)
 
+func _dress(g: Geometry,c: Vector2i,p: Vector3,h: float,id: int) -> void:
+	if id<=0: return
+	var theme: String=_level.floor_plan[id]
+	var local: Vector2i=c-_level.hall_centers[id]
+	var formal:=theme in ["throne","chapel","sanctum","reliquary","observatory"]
+	var timber:=theme in ["workshop","foundry","library","archives","barracks","scriptorium","banquet"]
+	g.align(p)
+	if timber and local.y%2==0:
+		g.block(0,h-.147,0,2,.29,.3,OAK,Tiles.WOOD)
+		g.block(0,h-.153,0,.146,.321,.322,IRON)
+	if formal and (local.x==0 or local.y==0):
+		g.block(0,h-.106,0,2,.214,2,_wall*.81)
+		for side in [-1,1]:
+			g.block(side*.81,h-.215,0,.065,.081,2,BRASS)
+	if c not in _level.liquids:
+		if theme in ["throne","banquet","chapel"] and local.x==0:
+			g.face(p+Y*.009,X*1.49,-Z*2,Color.WHITE,Tiles.CARPET)
+		if (formal or c in _level.vaults) and local==Vector2i.ZERO:
+			g.face(p+Y*.017,X*1.86,-Z*1.86,Color.WHITE,Tiles.GLYPH,Vector2.ONE,.33)
+	if local!=Vector2i.ZERO: return
+	if formal or theme in ["banquet","library","treasury","scriptorium"]:
+		# A vaulted chamber's chandelier casts a warm or votive light.
+		var height:=h-1.12
+		var tint:=_accent if formal else Color("ffb15d")
+		Relics.chain(g,0,0,h,6)
+		g.block(0,height,0,1.42,.085,.14,IRON)
+		g.block(0,height,0,.14,.085,1.42,IRON)
+		for i in 4:
+			var dir:=Vector3.RIGHT.rotated(Y,i*PI*.5)
+			g.align(p+dir*.65)
+			g.block(0,height+.04,0,.215,.109,.215,BRASS)
+			g.block(0,height+.196,0,.08,.23,.08,Color("d5c8a2"))
+			g.block(0,height+.382,0,.074,.159,.074,tint,Tiles.PLAIN,1.65)
+		_lamp(p+Y*(height-.21),tint,2.35 if formal else 2.83,6.62,.95)
+	elif theme in ["bath","grove","nursery","apothecary"]:
+		for side in [-1,1]:
+			var x: float=side*.43
+			g.block(x,h-.59,0,.066,1.18,.066,Color("484a39"))
+			g.block(x,h-1.19,0,.24,.38,.24,_accent,Tiles.BLOCK,.52)
+			g.block(x,h-1.46,0,.132,.16,.132,_accent,Tiles.BLOCK,.75)
+		_lamp(p+Y*(h-1.6),_accent,1.79,5.6,1.04)
+	elif c in _level.vaults:
+		_lamp(p+Y*2.76,_accent,2.2,5.44,.84)
+
 func _tile(g: Geometry, p: Vector3, h: float, nave: bool, id: int, mask: int, slope: Vector3, c: Vector2i) -> void:
 	g.align(p)
 	var carpet := nave and _name == "Crypts"
@@ -186,25 +261,30 @@ func _tile(g: Geometry, p: Vector3, h: float, nave: bool, id: int, mask: int, sl
 		heat = 0.67
 	if wet:
 		var surface: float = _level.liquids[c]-p.y
-		var water := _accent.lerp(_shadow,0.74)
+		var water := Color("34858e").lerp(_accent,.22)
 		var length := 2.0
 		if rise>0:
 			g.align(p,slope.normalized())
 			length = clampf(surface/rise+1.0,0.0,2.0)
 		if length>0:
-			g.face(g.world(0,surface,-1+length/2),g.right*2,-g.front*length,water,Tiles.WATER,Vector2(1,length/2))
+			_water.face(g.world(0,surface,-1+length/2),g.right*2,-g.front*length,water,Tiles.WATER,Vector2(1,length/2),clampf(surface/3.0,0,1))
 	if rise>0:
 		g.align(p,slope.normalized())
 		var n := maxi(3,ceili(2*rise/0.16))
 		var tread := 2.0/n
+		var step_height:=tread*rise
 		for j in n:
-			var z := (j+0.5)*tread-1.0
-			var y := z*rise
-			var thick := tread*rise+0.05
-			g.block(0,y-thick*0.5,z,2.0,thick,tread,tint,style)
-			g.block(0,y-0.02,z-tread*0.47,1.997,0.058,0.053,_wall*1.14)
+			# Closed staircase profile. The back faces of trim blocks are
+			# intentionally culled at local z=0, so build each riser explicitly.
+			var edge:=j*tread-1.0
+			var z:=edge+tread*.5
+			var y:=(j+1)*step_height-rise
+			g.face(g.world(0,y,z),g.right*2,-g.front*tread,tint,style,Vector2(1,tread*.5))
+			g.face(g.world(0,y-step_height*.5,edge),-g.right*2,Y*step_height,tint*.8,style,Vector2(1,step_height*.5),0,.57,1.0)
+			g.block(0,y-.021,edge+.001,1.997,.052,.052,_wall*1.08)
 			if carpet:
-				g.block(0,y-0.5*thick+0.012,z,1.56,thick,tread+0.009,Color("942630"))
+				g.face(g.world(0,y+.011,z),g.right*1.56,-g.front*tread,Color("942630"),Tiles.BLOCK)
+				g.face(g.world(0,y-step_height*.5+.011,edge-.028),-g.right*1.56,Y*step_height,Color("761d28"),Tiles.BLOCK)
 				for s in [-1,1]:
 					g.block(s*0.703,y+0.016,z,0.056,0.014,tread,BRASS)
 		return
@@ -235,6 +315,9 @@ func _edge(g: Geometry, h: float, id: int, c: Vector2i, d: Vector2i) -> void:
 	g.face(g.world(0, 0.52, 0), g.right * 2, Y * 1.04, tint, stone, Vector2(1, 0.52), 0, 0.42, 1, Vector2(0, 0.48))
 	g.face(g.world(0, 1.04 + (h - 1.04) * 0.5, 0), g.right * 2, Y * (h - 1.04), tint, stone, Vector2(1, (h - 1.04) * 0.5), 0, 1, 0.47, Vector2(0, 1 - h * 0.5))
 	g.block(0, 0.17, 0.065, 2.0, 0.34, 0.13, tint * 0.72)
+	if c in _level.diving_pool:
+		_pool_wall(g,h,tint,c)
+		return
 	if id >= 0:
 		g.block(0, 3.61, 0.09, 2.0, 0.22, 0.18, tint * 0.64)
 		g.block(0, 3.82, 0.13, 2.0, 0.2, 0.26, tint)
@@ -315,12 +398,43 @@ func _edge(g: Geometry, h: float, id: int, c: Vector2i, d: Vector2i) -> void:
 	elif id >= 0 and choice < 0.66:
 		_pier(g, 0, tint)
 
+func _pool_wall(g: Geometry,h: float,tint: Color,c: Vector2i) -> void:
+	# The same canal marker follows the waterline and leads back to the stairs.
+	var water: float=_level.liquids.get(c,g.origin.y)-g.origin.y
+	var stairs: bool=c in _level.ramps
+	if water>.1:
+		g.block(0,water+.14,.09,2,.176,.18,tint*.65)
+		g.block(0,water+.205,.179,2,.039,.038,TEAL_GLASS,Tiles.PLAIN,.39 if stairs else .11)
+	if stairs:
+		for x in [-.81,.81]:
+			g.block(x,water+.58,.086,.16,.57,.16,tint*.72)
+			g.block(x,water+.62,.173,.067,.335,.078,TEAL_GLASS,Tiles.PLAIN,.88)
+		return
+	var variant:=absi(c.x*19+c.y*7)%5
+	if variant==0:
+		g.block(0,h*.5,.124,.42,h,.24,tint*.76)
+		for j in 4:
+			g.block(0,.48+j*1.74,.159,.57,.172,.326,tint*1.15)
+	elif variant==1:
+		Relics.skulls(g,tint)
+	elif variant==2:
+		Relics.crystal(g,-.48,Color("48aeae"))
+	elif variant==3:
+		Relics.chain(g,.61,.29,h,mini(28,int(h*4.2)))
+	for i in range(2,6):
+		var x:=sin(c.x*7.0+c.y+i*3.9)*.7
+		var length:=.27+.12*i
+		var shade:=Color("456954").lerp(TEAL_GLASS,.11*i)
+		g.block(x,length*.5,.22+i*.032,.07,length,.061,shade)
+		g.block(x+.06,length*.74,.22+i*.032,.151,.081,.055,shade)
+
 func _arch(g: Geometry, id: int) -> void:
 	var stone := OAK if _mine else _wall
-	g.face(g.world(0, 4.1, 0), g.right * 2, Y * 1.8, _wall, Tiles.WALL, Vector2(1, 0.9), 0, 0.79, 0.46)
 	g.block(0, 3.56, 0.09, 2.0, 0.23, 0.18, stone * 0.67)
 	g.block(0, 3.81, 0.13, 2.0, 0.22, 0.26, stone)
 	for flank in [-1, 1]:
+		g.block(flank*.905,.115,.15,.227,.23,.562,stone*.74)
+		g.block(flank*.913,.264,.128,.214,.081,.522,stone*1.03)
 		g.block(flank * 0.95, 1.0, 0.02, 0.14, 2.0, 0.42, stone * 0.78)
 		g.block(flank * 0.9, 2.04, 0.022, 0.28, 0.18, 0.51, stone)
 		for j in 4:
@@ -432,6 +546,17 @@ func _process(delta: float) -> void:
 		var camera := get_viewport().get_camera_3d()
 		if camera:
 			var p := camera.global_position
+			if _wet:
+				var level:=get_parent()
+				var depth: float=level.water_depth(p)
+				var submerged: bool=depth>.05 and p.y<level.floor_y(p)+depth-.01
+				if submerged!=_underwater:
+					_underwater=submerged
+					_env.fog_light_color=Color("175160") if submerged else _mist
+					_env.fog_depth_end=11.5 if submerged else _horizon
+					_env.fog_depth_begin=.04 if submerged else 1.0
+					_env.fog_depth_curve=.72 if submerged else 1.27
+					_env.ambient_light_color=Color("5babbf") if submerged else _air
 			if _motes:
 				_motes.position.x = p.x
 				_motes.position.z = p.z

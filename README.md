@@ -12,13 +12,17 @@ A first-person dungeon crawler for one to four players, rebuilt in Godot 4.7.2 f
 | --- | --- | --- |
 | ![Title screen](docs/title.png) | ![Character creator](docs/create.png) | ![Inventory with 3D item previews](docs/pack.png) |
 
+| Right-hand draw | Chain lightning | Loot sharing |
+| --- | --- | --- |
+| ![The left hand holds the bow at full draw](docs/bowdraw.png) | ![Lightning strikes a guard](docs/thunder.png) | ![Loot next to the field pack](docs/chest.png) |
+
 ## Play
 
 Extract the Windows ZIP and open **Gloamdeep.exe**. The standalone executable also works on its own. This build is unsigned. For the editable version, import **project.godot** in Godot and press **F5**. The opening scene is **main.tscn**. Its scripts construct the screens, 3D rooms, models and encounters at runtime.
 
-Choose **New Game** to set a nametag, ancestry, calling and difficulty. Leave the seed blank for a new dungeon or share the number shown on the pause screen to replay a layout. Pilgrim is the easiest setting. Adventurer is the default.
+Choose **New Game**, select one of five save slots, then set a nametag, ancestry, calling and difficulty. Leave the seed blank for a new dungeon or share the number shown on the pause screen to replay a layout. Pilgrim is the easiest setting. Adventurer is the default.
 
-Walk a couple of steps forward. Open the chest on the left and read the note on the right. The merchant, Edda, is behind you to your right. Press E on doors. Watch for raised stones, red books, movable torches and cracked walls. Follow the halls to the glowing portal. Check your map at intersections. A survey scroll reveals a floor, and completing Edda’s three-kill bounty adds an exit bearing to the minimap.
+Walk a couple of steps forward. Open the chest on the left and read the note on the right. The merchant, Edda, is behind you to your right. Press E on doors. Watch for raised stones, red books, movable torches, loose chains, grinning skulls and cracked walls. Follow the halls to the glowing portal. Check your map at intersections. A survey scroll reveals a floor, and completing Edda’s three-kill bounty adds an exit bearing to the minimap.
 
 ### Default controls
 
@@ -27,7 +31,12 @@ Walk a couple of steps forward. Open the chest on the left and read the note on 
 | Move and look | W A S D and mouse |
 | Sprint, sneak, jump | Shift, Ctrl, Space |
 | Interact, disarm a trap or revive someone | E |
-| Attack repeatedly and guard | Hold left and right mouse buttons respectively |
+| Attack or guard | Hold left mouse to swing, right mouse to guard |
+| Bow and longbow | Hold left mouse to draw with your right hand, release to fire |
+| Rise or dive in deep water | Space or Ctrl |
+| Move a pack item | Click to pick up, click again to place, or drag between slots |
+| Use or equip an item | Right-click |
+| Drop an item or cancel a move | Drag outside the panel to drop, Esc to cancel |
 | Switch between your light and shield or empty hand | X |
 | Change weapon | 1–6 or scroll wheel |
 | Cast and cycle spells | Q and R |
@@ -46,29 +55,32 @@ The **PS2** panel has a live sample of the crypt. Disable **Lens distortion** to
 
 - Spend stamina for a heavier hit by sprinting into a melee attack. Guard between attacks, watch for a red enemy name, and step out of blood seals before the warning circle empties.
 - Ten ancestries and ten callings have different starting gear, attributes and abilities. Practice improves twelve skills. Each has a perk at rank 5 and a cap of 20. Every level raises a class attribute, improves your pools and gives two attribute points and one skill point.
-- Inspect weapons, armor, a shield, a ring, an amulet, a relic and a light on the Gear tab. Select a piece to change it in the 24-slot pack. A diamond marks equipped pieces. The loadout holds weapon proficiencies, quick consumables and your spellbook. In the field, unequip a spare piece before you drop it. Sell it to Edda, Ysra or Berrin. If you kill a vendor, you lose their services on that floor.
+- Inspect weapons, armor, a shield, a ring, an amulet, a relic and a light on the Gear tab. Select a piece to change it in the 24-slot pack. A diamond marks equipped pieces. The loadout holds weapon proficiencies, quick consumables and your spellbook. The wheel and number keys switch between weapons you carry. Each family remembers the last weapon you chose. Greatswords, greataxes and archery equipment require both hands. Switch to a one-handed weapon to ready a light or shield. Sell spare gear to Edda, Ysra or Berrin. Hitting a vendor turns them against you and closes their shop.
 - Raise your guard just before a frontal hit to parry. Shields absorb more damage. Aiming a blade high, low or to the side can remove a limb, altering a foe’s movement or attacks. The Gameplay panel can hide blood and dismemberment.
-- Lower your light and crouch to slip past enemies. Spikes rise after a warning. Jump, disarm them, or lure pursuers across. Water slows movement, snuffs fire and conducts lightning. Aim frost at the ground to make enemies slip. A bow shot can knock a lit torch down to start a fire.
+- Lower your light and crouch to slip past enemies. A plate clicks underfoot before the spikes rise. Jump, disarm them, or lure pursuers across. Water slows movement, snuffs fire and conducts lightning. Aim frost at the ground to make enemies slip. A bow shot can knock a lit torch down to start a fire.
+- Watch for cyan-lit stairs on flooded floors. Swim down for a hidden cache and watch your breath. Leave by the same steps. These dives are optional.
+- The Harrow sometimes walks a floor between wardens. It hears sprinting and fighting. Break its line of sight, hide your light and crouch before it closes in. You can leave the floor without killing it.
+- Force bolt, Cinder burst, Frost shard, Chain lightning, Healing light, Life drain and Shadow veil each have a distinct gesture and effect. A cast spends the listed mana. Recovery starts after 1.35 seconds. Life drain requires a target.
 - Take a side passage marked by gold inlay to find a bell shrine. Each of the five chapters offers one memory with a choice of rewards. Revisit memories from the Journal. Finding all five changes the ending.
 - There are 300 named items across 60 families and five tiers. Deeper floors favor stronger materials. Fire, venom, bleed, frost, shock, holy strikes, drain, mana recovery and finishing blows have different effects. All 90 inventory weapons use their own geometry in hand.
 - Wardens guard floors 4, 8, 12, 16 and 20. The first four lead to Lowtown. Rest at the inn, store spare items, visit Harl for an upgrade, or show field notes to Orin for experience. The village is a walkable market with open stalls and exterior buildings.
-- Solo play has one automatic save, written on entering a floor, every 20 seconds, and on Save & return. Continue resumes that expedition. Death ends the run. Each failed loop adds four starting health, up to twenty. Defeating Vael clears the loop bonus. Data lives under `%APPDATA%\Godot\app_userdata\Gloamdeep`.
+- Each solo slot saves on entering a floor, every 20 seconds, and on Save & return. **Load Game** lists previous expeditions. Slot 1 reads the original native save. Each successful write keeps a previous checkpoint for recovery. Death ends only the active run. Each failed loop adds four starting health, up to twenty. Defeating Vael clears the loop bonus. Data lives under `%APPDATA%\Godot\app_userdata\Gloamdeep`.
 
 ### Online co-op
 
-1. The host chooses **Multiplayer → Host a party**, creates a hero and copies the room code.
+1. The host chooses **Multiplayer → Host a party**, picks a save slot, creates a hero and copies the room code.
 2. Each friend enters the code under **Multiplayer → Join party**, sets their nametag and makes a hero.
 3. The host starts the expedition. Up to four people can play, including the host. Late arrivals can join a running expedition with the same code.
 
 Use the same build. Keep the code private and use fictional names. Everyone connects outbound to a public test relay over secure WebSockets on port 8084. There is no router setup or account. Availability and latency depend on the relay and both networks. For private hosting and transport details see [the networking notes](net/README.md).
 
-The host runs combat, loot and floor changes. Kills and gold from enemies are shared. Players take individual items from a chest, with the coins going to the first person to take loot. Friendly fire defaults to on and the host can disable it in Gameplay before starting a new expedition. Press E to revive a companion. The host can open the portal when everyone is alive and nearby. Menus leave the shared world running.
+The host runs combat, loot and floor changes. Kills and gold from enemies are shared. Players take individual items from a chest, with the coins going to the first person to take loot. Friendly fire defaults to on and the host can disable it in Gameplay before starting a new expedition. Press E to revive a companion. Fallen adventurers leave a chest containing their equipped gear, pack, provisions and gold. The party can divide the contents. Take all leaves excess gear in the chest if your pack fills. The host can open the portal when everyone is alive and nearby. Menus leave the shared world running.
 
-**Save and rejoin.** Each machine checkpoints the expedition locally every six seconds and on floor changes and departure. The host chooses **Resume party** and shares a fresh invitation. Friends join from their existing profiles. Returning heroes keep their inventory, skills and progress even after a nametag change. The host’s copy determines the current world. A guest cannot resume as the host. Solo, hosted and guest checkpoints have separate slots. Keep your profile key private.
+**Save and rejoin.** Each machine checkpoints the expedition locally every six seconds and on floor changes and departure. The host chooses **Resume party**, picks the saved expedition and shares a fresh invitation. Friends join from their existing profiles. Returning heroes keep their inventory, skills and progress even after a nametag change. The host’s copy determines the current world. A guest cannot resume as the host. There are five solo slots and five hosted slots. Guests automatically keep their five most recent campaigns. Keep your profile key private.
 
 ### Port scope
 
-This is a native desktop remake. The original HTML is separate from this project. Browser saves, touch controls and the browser networking API do not transfer. The campaign uses twenty seeded floors, nine dungeon environments, four market stops and the Deathloop. The old town simulation, decorative home building, underwater traversal and extended spell and quest systems have been simplified or replaced. Bodies use procedural low-poly rigs. Armor affects stats and changes the model alongside ancestry, class, face and dye. Earlier native saves retain the original room graph where possible. Start a new run for the full set of new encounters and hidden rooms.
+This is a native desktop remake. The original HTML is separate from this project. Browser saves, touch controls and the browser networking API do not transfer. The campaign uses twenty seeded floors, nine dungeon environments, four market stops and the Deathloop. The old town simulation, decorative home building and extended spell and quest systems have been simplified or replaced. Bodies use procedural low-poly rigs. Armor affects stats and changes the model alongside ancestry, class, face and dye. Earlier native saves retain the original room graph where possible. Start a new run for the full set of new encounters and hidden rooms.
 
 ## Development
 
@@ -89,9 +101,12 @@ From the project directory, substitute your Godot 4.7.2 executable for `godot`. 
 godot --headless --audio-driver Dummy --import
 godot --headless --audio-driver Dummy --script res://tests/campaign.gd -- --verify
 godot --headless --audio-driver Dummy --script res://tests/interactions.gd -- --verify
+godot --headless --audio-driver Dummy --script res://tests/encounters.gd -- --verify
 godot --headless --audio-driver Dummy --script res://tests/co_op.gd -- --verify
 godot --headless --audio-driver Dummy --script res://world/test_dungeon.gd
 godot --headless --audio-driver Dummy --script res://world/test_layers.gd
+godot --headless --audio-driver Dummy --script res://world/test_annexes.gd
+godot --headless --audio-driver Dummy --script res://world/test_legacy.gd
 godot --headless --audio-driver Dummy --script res://world/test_pilgrimage.gd
 godot --headless --audio-driver Dummy --script res://world/test_town.gd
 godot --headless --audio-driver Dummy --script res://world/test_loot.gd
@@ -100,7 +115,7 @@ godot --headless --audio-driver Dummy --script res://net/state_test.gd
 godot --headless --audio-driver Dummy --export-release Windows build/Gloamdeep.exe
 ```
 
-The campaign test stages encounters and skips travel to check progression, menus, save data and the ending. The co-op test runs two game instances on one computer with synthetic profiles and a simulated relay. Append `--live-relay` after `--verify` to test over the Internet. The render and model gallery scripts require a graphics display to capture previews in `.godot/`.
+The campaign test stages encounters and skips travel to check progression, menus, save data and the ending. The co-op test runs two game instances on one computer with synthetic profiles and a simulated relay. Append `--live-relay` after `--verify` to test over the Internet. The render, showcase and model gallery scripts require a graphics display to capture previews in `.godot/`. `tests/bake_icons.gd` renders the 300 inventory models into one transparent atlas. Run it with the editor binary, a graphics display and `-- --verify` when the loot geometry changes.
 
 ### Credits
 

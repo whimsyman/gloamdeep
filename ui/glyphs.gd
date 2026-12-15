@@ -5,39 +5,18 @@ static var _cache: Dictionary = {}
 
 const REUSE := {"boots":"boot", "cuirass":"armor", "tome":"book", "hourglass":"continue"}
 
-# The handles, clasps and engraving stay visible when the main material changes.
-const TINTS := {
-	"sae": " sword saber greatsword axe hatchet greataxe dagger kukri knife mace hammer flail helmet cuirass gloves shield buckler pickaxe whetstone feather skull ",
-	"lLc": " staff fish vial bottle orb ",
-	"uvV": " wand scepter hood robe elixir amulet ring crystal ",
-	"btgi": " bow longbow crossbow crown vest boots bread cheese pie stew map scroll lantern key tome flask bell hourglass mask ",
-	"rRp": " apple mushroom meat potion ",
-	"kKm": " pear ",
-	"Ooy": " carrot torch ",
-}
+const SHEET=preload("res://assets/miniatures.png")
 
-
-static func loot(item: Dictionary) -> Texture2D:
-	if item.is_empty():
-		return icon("star")
-	var kind: String = item.shape
-	var key: String = kind + "/" + item.color
-	if _cache.has(key):
-		return _cache[key]
-	var hue := Color(item.color)
-	var palette := COLORS.duplicate()
-	for ramp in TINTS:
-		if not TINTS[ramp].contains(" " + kind + " "):
-			continue
-		var dark := hue.lerp(Color("281837"), 0.58)
-		var bright := hue.lerp(Color("fff7dc"), 0.55)
-		palette[ramp[0]] = dark
-		palette[ramp[1]] = hue if ramp.length() == 3 else hue.lerp(dark, 0.34)
-		palette[ramp[2]] = bright if ramp.length() == 3 else hue
-		if ramp.length() == 4:
-			palette[ramp[3]] = bright
-		break
-	return _draw_sprite(kind, key, palette)
+static func loot(item:Dictionary) -> Texture2D:
+	if item.is_empty(): return icon("star")
+	var id=int(item.id)
+	if not _cache.has(id):
+		var thumb=AtlasTexture.new()
+		thumb.atlas=SHEET
+		thumb.region=Rect2(id%20*128,id/20*128,128,128)
+		thumb.filter_clip=true
+		_cache[id]=thumb
+	return _cache[id]
 
 
 static func icon(kind: String) -> Texture2D:
@@ -50,7 +29,7 @@ static func _draw_sprite(kind: String, key: String, palette: Dictionary) -> Text
 	var sprite: String = ART.get(REUSE.get(kind, kind), ART.star)
 	if kind == "mana":
 		sprite = ART.potion.replace("p","c").replace("R","L").replace("r","l")
-	var lines := sprite.strip_edges().split("\n")
+	var lines := sprite.replace("\r","").strip_edges().split("\n")
 	var origin := Vector2i((16 - lines[0].length()) >> 1, (16 - lines.size()) >> 1)
 	var image := Image.create(16, 16, false, Image.FORMAT_RGBA8)
 	for outline in [true, false]:
@@ -62,7 +41,7 @@ static func _draw_sprite(kind: String, key: String, palette: Dictionary) -> Text
 				var pixel := origin + Vector2i(x, y)
 				if outline:
 					for d in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-						image.set_pixelv(pixel + d, Color(0x080716df))
+						if Rect2i(0,0,16,16).has_point(pixel+d): image.set_pixelv(pixel + d, Color(0x080716df))
 				else:
 					image.set_pixelv(pixel, palette[symbol])
 	var texture := ImageTexture.create_from_image(image)

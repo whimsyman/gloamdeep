@@ -32,6 +32,13 @@ var wing := {}
 var wing_start := Vector3.ZERO
 var wing_end := Vector3.ZERO
 var wing_name := ""
+var legacy_features := 0
+var trap_sites: Array[Vector3] = []
+var dive_loot: Array[Vector3] = []
+var diving_pool := {}
+var vaults := {}
+var ceilings := {}
+var hall_centers := {}
 var features: Array[Dictionary] = []
 var _blocked := {}
 var _panels := {}
@@ -93,6 +100,12 @@ func water_depth(pos: Vector3) -> float:
 	if not liquids.has(c) or liquids[c] is String:
 		return 0.0
 	return maxf(0.0,liquids[c]-floor_y(pos))
+
+func ceiling_y(c: Vector2i) -> float:
+	if ceilings.has(c):
+		return ceilings[c]
+	var slope: Vector3 = ramps.get(c, Vector3.ZERO)
+	return heights.get(c,0.0) + slope.length() + (5.0 if c in _room_at else 3.2)
 
 func surface(pos: Vector3) -> String:
 	if liquids.get(cell(pos)) is String:
@@ -194,6 +207,13 @@ func generate(run_seed: int, depth: int) -> void:
 	ramps.clear()
 	liquids.clear()
 	floor_plan.clear()
+	hall_centers.clear()
+	ceilings.clear()
+	diving_pool.clear()
+	dive_loot.clear()
+	trap_sites.clear()
+	vaults.clear()
+	legacy_features = 0
 	wing.clear()
 	wing_start = Vector3.ZERO
 	wing_end = Vector3.ZERO
@@ -284,7 +304,7 @@ func _build_collision() -> void:
 	var edge := tile * 0.5
 	for c: Vector2i in cells:
 		var p := center(c)
-		var top := 5.0 if _room_at.has(c) else 3.2
+		var top := ceiling_y(c) - p.y
 		var slope: Vector3 = ramps.get(c,Vector3.ZERO)
 		var u := Vector3(edge,slope.x*edge,0)
 		var v := Vector3(0,slope.z*edge,edge)

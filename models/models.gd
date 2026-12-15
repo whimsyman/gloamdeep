@@ -27,6 +27,9 @@ const HONEY = "ffc25c"
 const FACES = [Vector3.UP,Vector3.DOWN,Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD]
 const PAINT = preload("res://models/paint.gdshader")
 const MODEL_CATALOG = preload("res://game/catalog.gd")
+const RULES = preload("res://game/rules.gd")
+const MOTION = preload("res://models/kinematics.gd")
+const TWO_HANDS = ["greatsword","greataxe","bow","longbow","crossbow"]
 const EYES = ["f19c54","a9ead1","d34238","e1c589","a49ad3","719baf"]
 const DYED_CLOTH = ["9e7565","933a33","275660","4c5044","533955","6c5842"]
 const SKIN_TONES = {
@@ -57,8 +60,8 @@ const FINISHES = [
 ]
 
 func variant_count(kind:String) -> int:
-	if kind in ["skeleton","goblin","husk","plague","crawler","flesh"]: return 6
-	if kind in ["rat","slime","spider","troll","imp","hellhound","wraith","bat"]: return 3
+	if kind in ["skeleton","goblin","husk","plague","crawler","flesh","spider"]: return 6
+	if kind in ["rat","slime","crystalspider","troll","imp","hellhound","wraith","bat","harrow"]: return 3
 	return 1
 
 func make(kind:String,variant:int=0) -> Node3D:
@@ -73,7 +76,9 @@ func make(kind:String,variant:int=0) -> Node3D:
 			"shrine": _shrine()
 			"portal": _portal()
 			"coin","potion","lore","trap": _treasure(kind)
-			"rat","slime","spider","imp","bogqueen","bat","toad","crystalspider","scarab": _creature(kind)
+			"harrow": _harrow(variant)
+			"spider","crystalspider": _spider(kind=="crystalspider",variant)
+			"rat","slime","imp","bogqueen","bat","toad","scarab": _creature(kind,variant)
 			"minotaur","foreman","troll","ogre": _brute(kind)
 			"wraith","cinderlord": _specter(kind=="cinderlord")
 			"leech": _leech()
@@ -99,8 +104,9 @@ func make(kind:String,variant:int=0) -> Node3D:
 
 func _look(options:Dictionary) -> Dictionary:
 	var o := {"face":clampi(int(options.get("face",0)),0,4),"palette":clampi(int(options.get("palette",0)),0,5),
+		"unarmed":bool(options.get("unarmed",false)),
 		"guard":bool(options.get("guard",false)),"offhand":str(options.get("offhand","")).to_lower(),
-		"race":str(options.get("race","human"))}
+		"race":str(options.get("race","human")),"dyed":options.has("palette")}
 	for value in options.get("worn",{}).values():
 		var item:Dictionary = value if value is Dictionary else MODEL_CATALOG.item(int(value))
 		if item.is_empty(): continue
@@ -122,32 +128,68 @@ func _look(options:Dictionary) -> Dictionary:
 	if o.offhand=="" and o.guard: o.offhand = "shield"
 	return o
 
+func _dye(model:Node3D,look:Dictionary):
+	if not look.dyed: return
+	var tint := Color(RULES.DYES[look.palette])
+	model.get_meta("paint").set_shader_parameter("pigment",Vector3(tint.r,tint.g,tint.b))
+	model.set_meta("pigment",tint)
+
+# During a replicated equipment switch the selected family and the inventory
+# record may arrive on different ticks. Use the selected stock until both
+# agree, so a bow cannot ever mount to a dagger rig without string joints.
+func _mount_for(gear:String,preview:Node3D) -> Node3D:
+	if not preview or gear=="" or preview.get_meta("base",gear)==gear: return preview
+	preview.free()
+	return null
+
 func hero(race:String, job:String, gear:String="", tier:int=0,loot_preview:Node3D=null,options:Dictionary={}) -> Node3D:
 	tier = clampi(tier,0,FINISHES.size()-1)
 	var look := _look(options)
+	loot_preview = _mount_for(gear,loot_preview)
+	if gear=="" and loot_preview: gear=loot_preview.get_meta("base","")
+	look.shape = str(loot_preview.get_meta("kind")) if loot_preview else gear
+	if look.unarmed:
+		if loot_preview: loot_preview.free()
+		loot_preview = null
+		gear = "unarmed"
+		look.shape = "unarmed"
 	var id := "%s_%s_%s_%s_%s" % [race,job,gear,tier,look.hash()]
 	if not _cache.has(id):
 		_start()
 		_person(race,job,gear,tier,look)
 		_bake(id)
 	var model := _spawn(id,"hero")
+	_dye(model,look)
 	if loot_preview: _hold(model,loot_preview,false)
+	model.set_meta("paired",model.get_meta("rig").has("fist1"))
 	model.set_meta("gear",gear if gear!="" else CLOTH.get(job,CLOTH.warrior)[3])
 	model.set_meta("offhand",look.offhand)
 	model.set_meta("spell",str(options.get("spell","bolt")))
+	animate(model,0,0,0,0)
 	return model
 
 func hands(kind:String,tier:int=0,loot_preview:Node3D=null,options:Dictionary={}) -> Node3D:
 	tier = clampi(tier,0,FINISHES.size()-1)
 	var look := _look(options)
+	loot_preview = _mount_for(kind,loot_preview)
+	if look.unarmed:
+		if loot_preview: loot_preview.free()
+		loot_preview = null
+		kind = "unarmed"
+	var shape:String = loot_preview.get_meta("kind") if loot_preview else kind
+	look.bow_left = shape in ["bow","longbow"]
 	if look.offhand=="": look.offhand = "torch"
+	if shape in TWO_HANDS: look.offhand = "none"
 	var id := "hands_%s_%s_%s" % [kind,tier,look.hash()]
 	if not _cache.has(id):
 		_start()
 		_first_person(kind,tier,look)
 		_bake(id)
 	var model := _spawn(id,kind,true)
+	_dye(model,look)
 	if loot_preview: _hold(model,loot_preview,true)
+	model.set_meta("paired",shape in TWO_HANDS)
+	model.set_meta("has_guard",look.guard or look.has("shield") or look.offhand in ["shield","buckler"])
 	model.set_meta("offhand",look.offhand)
 	model.set_meta("spell",str(options.get("spell","bolt")))
 	pose(model,0,0,0,0,0)
@@ -189,8 +231,8 @@ func _hold(model:Node3D,preview:Node3D,first_person:bool):
 		"crossbow":
 			item.rotation.x = -PI/2
 			item.position = Vector3(0,3.11,-0.84)
-		"greatsword":
-			item.position.y = 4.5
+		"greatsword","greataxe":
+			item.position.y = 3.14
 		_:
 			item.position.y = 3.1 if shape in ["sword","saber","dagger","kukri","knife"] else 3.5
 	# Keep the full-size grip even on short blades. The long variants use
@@ -292,7 +334,7 @@ func _contact(model:Node3D,kind:String):
 	shadow.name = "Contact"
 	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var size := 1.53
-	if kind in ["minotaur","foreman","troll","bogqueen","ogre","portal"]: size = 2.52
+	if kind in ["minotaur","foreman","troll","bogqueen","ogre","portal","harrow","spider","crystalspider"]: size = 2.52
 	if kind in ["lore","imp","bat","leech","rat","goblin"]: size = 1.04
 	shadow.scale = Vector3(size,1,size*0.83)
 	model.add_child(shadow)
@@ -509,10 +551,13 @@ func _equipment(kind:String,tier:int=0,first_person:=false):
 				_tube(Vector3(0,9*s,1),Vector3(0,14*s,3.63),0.76,0.66,WOOD)
 				_tube(Vector3(0,14*s,3.63),Vector3(0,17*s,7),0.66,0.44,GILT)
 				_orb(0,17*s,7,1.3,1.5,1.5,BOOT)
-			_box(0,0,7,0.16,34,0.16,LINEN)
-			_tube(Vector3(-1,1.7,7),Vector3(-1,1.7,-14),0.27,0.27,WOOD)
-			_tube(Vector3(-1,1.7,-13),Vector3(-1,1.7,-16),1.1,0.04,RIM)
-			_orb(-1,1.7,5,0.4,2.5,3.3,RED)
+			for s in [-1,1]:
+				_part("cord"+str(s),0,0,0,"item")
+				_tube(Vector3.ZERO,Vector3.UP,0.092,0.092,LINEN,0,5)
+			_part("arrow",0,0,0,"item")
+			_tube(Vector3.ZERO,Vector3(0,0,-20.5),0.22,0.22,WOOD)
+			_tube(Vector3(0,0,-20),Vector3(0,0,-23),0.96,0.04,RIM,0,5)
+			for s in [-1,1]: _orb(0,s*0.44,-2.04,0.37,1.09,3.39,RED,0,0,-0.17*s)
 	_inlay = {}
 
 func _glove(side:int,look:Dictionary,open:=false):
@@ -529,6 +574,7 @@ func _glove(side:int,look:Dictionary,open:=false):
 	_orb(side*1.22,-0.17,1.61,3.39,5.21,3.61,leather)
 	_orb(side*1.89,0.08,0.01,1.83,4.74,3.72,seam)
 	for j in 4:
+		if open: _part("finger"+str(j),0,0,0,"palm")
 		var y := 1.69-1.13*j
 		var span:float = [1.02,1.12,1,0.82][j]
 		var base := Vector3(side*2.1,y,0.93)
@@ -547,6 +593,7 @@ func _glove(side:int,look:Dictionary,open:=false):
 		_tube(joint,nail,radius*0.91,radius*0.79,fingers)
 		_orb(nail.x,nail.y,nail.z,0.91*span,0.96*span,0.91*span,tip)
 		_orb(side*2.78,y,-0.11,0.46,0.89,1.91,IRON if not bare else LEATHER)
+	if open: _part("thumb",0,0,0,"palm")
 	var thumb := Vector3(-0.77*side,1.2,1.89)
 	var pad := Vector3(-1.74*side,0.34,0.72)
 	if open:
@@ -558,8 +605,12 @@ func _glove(side:int,look:Dictionary,open:=false):
 	_orb(1.63*side,0.32,2.97,1.71,2.92,0.37,BRONZE)
 
 func _sleeve(look:Dictionary):
-	var tint:String = look.get("gloves_tint",DARK)
+	var dyed:bool = look.get("dyed",false)
+	var cloth:String = RULES.DYES[look.palette] if dyed else DARK
+	var tint:String = look.get("gloves_tint",cloth)
 	_loft([[0.0,5.03,4.97],[0.26,5.47,5.36],[0.61,6.65,6.31],[1,6.87,6.98]],tint)
+	if dyed:
+		_loft([[0.31,5.89,5.57],[0.52,6.55,6.28]],cloth)
 	for i in 3:
 		var y := 0.13+i*0.26
 		_loft([[y,5.76+i*0.58,5.73+i*0.55],[y+0.07,5.86+i*0.58,5.9+i*0.55]],BOOT)
@@ -591,10 +642,10 @@ func _first_person(kind:String,tier:int,look:Dictionary):
 	_part("body")
 	_part("main",0,0,0,"body")
 	_glove(1,look)
-	_part("item",0,0,0,"main")
-	_equipment(kind,tier,true)
 	_part("off",0,0,0,"body")
 	_glove(-1,look)
+	_part("item",0,0,0,"off" if look.bow_left else "main")
+	if kind!="unarmed": _equipment(kind,tier,true)
 	_part("held",0,0,0,"off")
 	if look.offhand=="torch":
 		_torch_geometry(false,look.get("light_grade",1),look.get("light_tint",BRASS))
@@ -617,6 +668,70 @@ func _aim_sleeve(joint:Node3D,hand:Node3D,side:int):
 	var direction := elbow-wrist
 	joint.transform = Transform3D(Basis(Quaternion(Vector3.UP,direction.normalized())).scaled_local(Vector3(1.26,direction.length(),1.26)),wrist)
 
+const SPELL_COLORS = {"bolt":"699fff","fire":"ff6121","frost":"52f4ff","thunder":"c1a2ff","heal":"ffe06e","drain":"ff2951","shadow":"a854fa"}
+const SPELL_DIGITS = {
+	"bolt":[0.0,0.03,1.31,1.41],"fire":[0.53,0.77,0.83,0.71],
+	"frost":[0.0,0.03,0.09,0.0],"thunder":[0.0,1.3,1.31,0.0],
+	"heal":[0.37,0.38,0.47,0.56],"drain":[0.51,0.65,0.87,1.19],
+	"shadow":[1.3,0.04,0.01,1.2]
+}
+
+func _spell_mesh(key:String) -> Mesh:
+	var id := "glyph_"+key
+	if _cache.has(id): return _cache[id].glyph.mesh
+	_start()
+	_part("glyph")
+	var white := "ffffff"
+	match key:
+		"fire":
+			for i in range(-2,3):
+				var base := Vector3(i*0.74,-1.49+absf(i)*0.25,0)
+				var mid := base+Vector3(0.64,1.64+sin(i*3.67),sin(i)*0.71)
+				_tube(base,mid,0.64,0.71,white,0.89)
+				_tube(mid,Vector3(i*1.07-0.65,3.93-absf(i)*0.46,0),0.72,0.018,white,0.93)
+		"frost":
+			for i in 6:
+				var axis := Vector3(sin(i*PI/3),cos(i*PI/3),0)
+				_tube(Vector3.ZERO,axis*1.7,0.16,0.39,white,1.0)
+				_tube(axis*1.7,axis*3.91,0.41,0.01,white,1.0)
+				for s in [-1,1]:
+					_tube(axis*1.81,axis*1.81+axis.rotated(Vector3.BACK,s*1.01)*1.38,0.22,0.02,white,0.95)
+		"thunder":
+			for i in 4:
+				var arc := Vector3.ZERO
+				for j in 5:
+					var a := i*PI/2+sin(i+j*3.61)*0.28
+					var p := Vector3(sin(a),cos(a),0)*(j+0.63)
+					_tube(arc,p,0.27-j*0.035,0.21-j*0.04,white,1.0,4)
+					arc = p
+		"heal":
+			for i in 16:
+				var a := Vector3(sin(i*PI/8),cos(i*PI/8),0)
+				var b := a.rotated(Vector3.BACK,PI/8)
+				_tube(a*2.3,b*2.3,0.14,0.14,white,0.88)
+				_tube(a*2.74,a*(4.29 if i%4==0 else 3.51),0.24,0.016,white,1.0)
+			_box(0,0,0,0.76,3.29,0.76,white,1.0)
+			_box(0,0.37,0,2.43,0.61,0.75,white,1.0)
+		"drain":
+			for i in 5:
+				var a := Vector3(sin(i*TAU/5),cos(i*TAU/5),0)
+				var b := a.rotated(Vector3.BACK,0.79)
+				_tube(a*3.91,b*2.8,0.03,0.43,white,0.99)
+				_tube(b*2.8,a*0.66,0.42,0.04,white,0.91)
+			_orb(0,0,0,1.51,1.98,1.61,white,1.0)
+		"shadow":
+			_orb(0,0,0,0.54,2.36,0.54,white,1)
+			for s in [-1,1]:
+				for i in 8:
+					_tube(Vector3(i-4,sin(i*PI/8)*1.95*s,0),Vector3(i-3,sin((i+1)*PI/8)*1.95*s,0),0.23,0.22,white,1)
+		_:
+			_loft([[-1.6,0.18,0.16],[-0.21,2.73,2.74],[0.21,2.84,2.83],[1.7,0.14,0.13]],white,6,1)
+			for i in 11:
+				var a := TAU*i/11
+				_orb(sin(a)*3.12,cos(a)*3.12,sin(a*3),0.36,0.92,0.47,white,1,-a)
+	_bake(id)
+	return _cache[id].glyph.mesh
+
 func _color_spell(model:Node3D,spell:String):
 	if spell!=model.get_meta("spell",""): model.set_meta("spell",spell)
 	if spell==model.get_meta("shown_spell",""): return
@@ -625,19 +740,48 @@ func _color_spell(model:Node3D,spell:String):
 		source.material_override = source.material_override.duplicate()
 	var paint:ShaderMaterial = source.material_override
 	var key := spell.to_lower()
-	var c := Color("8cdeff")
-	if key.contains("fire") or key.contains("cinder"): c = Color("ff6c29")
-	elif key.contains("heal") or key.contains("light"): c = Color("ffe392")
-	elif key.contains("shadow") or key.contains("drain"): c = Color("ca61e0")
-	elif key.contains("shock") or key.contains("thunder"): c = Color("a4a9ff")
-	elif key.contains("poison") or key.contains("acid"): c = Color("98ef57")
-	paint.set_shader_parameter("dye",c)
+	paint.set_shader_parameter("dye",Color(SPELL_COLORS.get(key,"699fff")))
+	source.mesh = _spell_mesh(key)
 	model.set_meta("shown_spell",spell)
 
-func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:float,spell:String=""):
+func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
+	var curls:Array = SPELL_DIGITS.get(key,SPELL_DIGITS.bolt)
+	for i in 4:
+		var angle:float = curls[i]+0.12*sin(time*4.13+i*0.6)
+		if key=="drain": angle += push*0.37
+		elif key=="fire": angle *= 1-push*0.85
+		var hinge := Vector3(-2.1,1.69-1.13*i,0.93)
+		var curl := Basis(Vector3.UP,-angle)
+		r["finger"+str(i)].transform = Transform3D(curl,hinge-curl*hinge)
+	var tilt := 0.2*sin(time*2.44)
+	match key:
+		"fire":
+			r.palm.rotation += Vector3(-0.31+push*0.52,-0.29,-0.6)
+			r.palm.position.y += push*3.48
+		"frost": r.palm.rotation.z -= 0.83
+		"thunder":
+			r.palm.position.x += sin(time*35.0)*charge*0.93
+			tilt = sin(time*27.3)*0.52
+		"heal":
+			r.palm.position += Vector3(2.2*sin(time*5),1.4,4.6)*charge
+			r.palm.rotation += Vector3(-0.26,0.34,-1.14)
+		"drain":
+			r.palm.position += Vector3(-3.1,-2.2,8.2)*push
+			r.palm.rotation.y -= 0.84*push
+			tilt = -time*3.03
+		"shadow": r.palm.rotation += Vector3(0.32,-0.67,-0.31)
+		_: tilt = time*2.9
+	var radius := 0.66+0.08*cos(time*2.74)+charge*0.84
+	var offset := Vector3(2.26,7.72+push*1.93,-8.51-8.21*push)
+	if key=="drain": offset.z += push*6.11
+	r.spell.position = r.palm.basis.inverse()*offset
+	r.spell.basis = r.palm.basis.inverse()*Basis(Vector3.BACK,tilt).scaled_local(Vector3.ONE*radius)
+
+func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:float,spell:String="",draw:float=0.0,swim:float=0.0):
 	var rig:Dictionary = viewmodel.get_meta("rig")
 	var kind:String = viewmodel.get_meta("kind")
 	var shape:String = viewmodel.get_meta("shape",kind)
+	var paired:bool = viewmodel.get_meta("paired",false)
 	var offhand:String = viewmodel.get_meta("offhand","torch")
 	var shield := offhand in ["shield","buckler"]
 	var p := 1.0 - clampf(attack,0,1)
@@ -648,7 +792,6 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	var wind := smoothstep(0,0.23,p)*(1-smoothstep(0.23,0.43,p))
 	var swing := smoothstep(0.21,0.49,p)*(1-smoothstep(0.51,1,p))
 	var impact := smoothstep(0.26,0.48,p)*(1-smoothstep(0.5,0.79,p))
-	var recoil := smoothstep(0,0.16,p)*(1-smoothstep(0.18,0.72,p))
 	var wave := sin(time*8.4)*move
 	var drift := cos(time*1.98)
 	var rise := (cos(time*16.8)*0.69-0.39)*move+sin(time*2.34)*0.4
@@ -656,6 +799,11 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	var rot := Vector3(-0.22+0.024*drift,-0.19,0.165+wave*0.043)
 	var size := 1.35
 	match kind:
+		"unarmed":
+			pos = Vector3(18.7+wave,-14.03+rise,-33.15)
+			pos += Vector3(3.4,-2.26,4.6)*wind+Vector3(-16.3,11.2,-24.71)*swing
+			rot = Vector3(0.19,-0.31,-0.51-0.44*swing)
+			size = 1.49
 		"dagger":
 			pos += Vector3(4,-1,6)*wind+Vector3(-10.8,8.1,-21)*swing
 			rot += Vector3(0.11,0.42,-0.37)*wind+Vector3(-0.71,0.61,0.34)*swing
@@ -671,15 +819,7 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 			pos += Vector3(-7.7,5.34,-6.9)*cast_push
 			rot += Vector3(-0.62,0.37,0.12)*cast_push
 		"bow":
-			pos = Vector3(11.1+wave*0.55,-10.7+rise-guard*6-cast_wave*6.0,-39.5)
-			if shape=="crossbow":
-				pos += Vector3(1.1,-2.4,4.64)+Vector3(0.73,3.2,4.8)*recoil
-				rot = Vector3(0.17+0.23*recoil,0.33,-0.075-wave*0.025)
-				size = 1.26
-			else:
-				pos += Vector3(-5.4,3.6,-4.27)*recoil
-				rot = Vector3(0.09,0.31-recoil*0.14,0.17+recoil*0.11)
-				size = 1.28 if shape=="longbow" else 1.39
+			size = 1.26
 		_:
 			pos += Vector3(6.44,8.21,3.6)*wind+Vector3(-22.92,1.66,-8.37)*swing+Vector3(0,3.82,0)*impact
 			rot += Vector3(0.28,0.21,-0.73)*wind+Vector3(-0.81,0.58,1.27)*swing
@@ -687,6 +827,7 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	rig.main.position = pos
 	rig.main.rotation = rot
 	rig.main.scale = Vector3.ONE*size
+	if not paired and not viewmodel.get_meta("has_guard",false): guard=0.0
 	var shield_amt := clampf((0.51 if shield else 0.0)+(0.49 if shield else 1.0)*guard,0,1)*(1-cast_wave)
 	rig.guard.visible = shield_amt>0.01
 	rig.guard.position = Vector3(-27.6+10.4*shield_amt+wave*0.52,-43.5+33.05*shield_amt+rise,-36.9-2.81*shield_amt)
@@ -704,7 +845,7 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	else:
 		rig.off.position.y -= smoothstep(0,0.43,guard)*22.5+cast_wave*20
 		rig.held.visible = true
-	var casting := (offhand=="magic" and guard<0.42) or cast_wave>0.22
+	var casting := (offhand=="magic" and guard<0.42 and not paired) or cast_wave>0.22
 	rig.off.visible = not casting and (offhand!="none" or shield_amt>0.42)
 	rig.palm.visible = casting
 	rig.palm.position = Vector3(-20.9+wave*0.76+cast_push*12.3,-16.1+rise+cast_wave*6.1,-34.5-cast_push*8.7)
@@ -714,14 +855,37 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 		rig.palm.position.y -= 20.6*smoothstep(0,0.42,guard)
 	rig.palm.rotation = Vector3(0.58+0.37*cast_push,0.37+cast_push*0.18,-0.51+cast_wave*0.62)
 	rig.palm.scale = Vector3.ONE*1.29
-	rig.spell.position = Vector3(0.39,0.24,-7.89-8.24*cast_push)
-	rig.spell.rotation = Vector3(time*1.7,time*1.3,time*2.9)
-	rig.spell.scale = Vector3.ONE*(0.47+0.09*drift+0.85*cast_wave)
-	if casting: _color_spell(viewmodel,spell if spell!="" else viewmodel.get_meta("spell","bolt"))
+	if casting:
+		var active:String = spell if spell!="" else viewmodel.get_meta("spell","bolt")
+		_color_spell(viewmodel,active)
+		_gesture(rig,active,time,cast_wave,cast_push)
+	if paired:
+		MOTION.camera(viewmodel,shape,draw,attack,guard,casting,wind,swing,rise,wave)
+	elif kind=="unarmed" and offhand=="none":
+		rig.off.position = Vector3(-18.7+wave,-15.31+rise,-33)
+		rig.off.rotation = Vector3(0.16,0.31,0.52)
+		rig.off.scale = Vector3.ONE*1.49
+		rig.off.visible = not casting
+	if swim>0.001:
+		var stroke := time*(3.5+2.2*move)
+		var dip := Vector3(2.1*cos(stroke),-4.1+sin(stroke*2)*3.2,2.4*cos(stroke))*swim
+		rig.main.position += dip
+		if paired: rig.off.position += dip
+		else:
+			var sweep := Vector3(-3.71*cos(stroke),-2.91+sin(stroke)*4,-4.11*sin(stroke))*swim
+			rig.off.position += sweep
+			rig.guard.position += sweep
+			if not casting and offhand in ["none","torch","lantern"] and guard<0.2:
+				rig.palm.visible = true
+				rig.off.visible = false
+				for i in 4: rig["finger"+str(i)].transform = Transform3D.IDENTITY
+				rig.palm.position = Vector3(-15.24+5.11*cos(stroke),-16.51,-36.8)+sweep
+				rig.palm.rotation = Vector3(0.18,0.31+sin(stroke)*0.51,-1.44)
+	rig.spell.visible = casting
 	if rig.has("flame0"): _flicker(rig,time,wave*0.13)
 	_aim_sleeve(rig.sleeve1,rig.main,1)
-	rig["sleeve-1"].visible = casting or rig.off.visible
-	_aim_sleeve(rig["sleeve-1"],rig.palm if casting else rig.off,-1)
+	rig["sleeve-1"].visible = rig.palm.visible or rig.off.visible
+	_aim_sleeve(rig["sleeve-1"],rig.palm if rig.palm.visible else rig.off,-1)
 	if viewmodel.has_meta("hidden_limbs"):
 		var hidden:Dictionary = viewmodel.get_meta("hidden_limbs")
 		if hidden.get("arm1",false):
@@ -778,9 +942,24 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 		plate = look.bodygear=="cuirass"
 		robes = look.bodygear=="robe"
 		secondary = Color(primary).darkened(0.39).to_html(false)
+	var dyed:bool = look.get("dyed",false)
+	if dyed:
+		# Metal, buckles and boots retain their material. The swatch is the
+		# cloth itself, including under equipped coats and hoods.
+		accent = RULES.DYES[fabric]
+		if plate and not robes:
+			primary = Color(primary).lerp(Color(accent),0.32).to_html(false)
+			secondary = Color(accent).darkened(0.23).to_html(false)
+		else:
+			primary = accent
+			secondary = Color(accent).darkened(0.19).to_html(false)
 	var hand_item:String = look.get("offhand","")
 	if hand_item=="": hand_item = "shield" if plate else "none"
 	var item:String = palette[3] if gear.is_empty() else gear
+	if item=="unarmed": item=""
+	var paired:bool = item=="bow" or look.get("shape","") in TWO_HANDS
+	var bow_left:bool = item=="bow" and look.get("shape","")!="crossbow"
+	if paired: hand_item = "none"
 	var size := Vector3(0.91,1.01,0.94)
 	if dwarf: size = Vector3(1.1,0.83,1.1)
 	if greenskin: size = Vector3(0.89,0.82,0.9)
@@ -806,11 +985,11 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 			_loft([[-2.31,8.42,5.1],[1.26,7.63,4.59]],DYED_CLOTH[variant])
 	else:
 		_tube(Vector3(0,10,0),Vector3(0,14,0.6),1.94,1.42,skin)
-		var cloth := primary if job!="barbarian" else skin
+		var cloth := primary if job!="barbarian" or look.has("bodygear") else skin
 		_loft([[-1,8.6,5.77],[2,6.98,4.84],[5,7.18,5.06],[9,9.35,5.85],[10.94,10.09,5.26],[12.3,4.76,4.6]],cloth,10)
 		_loft([[-3.2,9.8,6.13],[0.4,8.85,5.89],[2,7.4,5.03]],secondary,10)
 		if robes:
-			_loft([[-13.8,13.6,10.81,-0.78],[-8,11.5,8.62,-0.5],[-3,10.2,7.28],[0.3,9.05,6.13]],secondary,12)
+			_loft([[-13.8,13.6,10.81,-0.78],[-8,11.5,8.62,-0.5],[-3,10.2,7.28],[0.3,9.05,6.13]],accent if dyed else secondary,12)
 			_loft([[-13.7,13.8,10.99,-0.75],[-13.15,13.61,10.87,-0.74]],BRASS,12)
 			_loft([[-13.75,4.7,0.48,4.57],[-5.2,4.1,0.57,3.62],[1.22,2.7,0.57,2.92]],primary)
 			for s in [-1,1]:
@@ -853,6 +1032,9 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 		else:
 			for i in 9:
 				_orb(i*1.42-5.68,11.78+sin(i)*0.44,-0.23,2.85,2.48,5.95,"857055" if i%2 else SHADE)
+			if dyed:
+				_loft([[-5.21,5.3,0.81,3.38],[1.1,4.37,0.85,3.13]],accent)
+				_tube(Vector3(-3.41,2.42,2.18),Vector3(3.41,11.1,2.86),0.94,1.1,accent)
 	_kit(job,accent)
 	if job=="merchant":
 		_box(0,5,-5.2,11,15,6,LEATHER)
@@ -914,11 +1096,13 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 			if plate:
 				_loft([[-1.75,5.15,6.13],[0.22,5.51,6.56],[1.35,4.21,5.81],[2.19,1.97,3.06]],primary)
 				_loft([[-1.89,5.31,6.3],[-1.28,5.52,6.52]],BRASS)
+				if dyed: _loft([[-1.09,5.39,6.47],[-0.16,5.64,6.73]],accent)
 				for j in 3: _orb((j-1)*1.47,-0.77,3.2-absf(j-1)*0.48,0.5,0.5,0.42,GILT)
 				_orb(s*1.1,-5.1,-0.39,2.06,3.76,3.65,primary)
 			_part("elbow"+str(s),0,0,0,"arm"+str(s))
 			_tube(Vector3(s*0.31,-5.49,-0.19),Vector3(0,-9.86,1.59),1.57,1.03,IRON if plate else LEATHER)
 			_tube(Vector3(0,-8.55,1.14),Vector3(0,-9.28,1.45),1.28,1.21,BRASS)
+		if paired: _part("fist"+str(s),0,0,0,"elbow"+str(s))
 		var hand:String = look.get("gloves_tint",skin if skull or robes or zombie else BOOT)
 		var digit:String = look.get("gloves_tint",skin if skull or zombie else LEATHER)
 		_orb(0,-10.57,1.71,2.26,2.61,1.76,hand)
@@ -928,10 +1112,10 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 			_tube(Vector3(s*0.86,row,3.11),Vector3(-s*0.74,row-0.1,3.39),0.29,0.27,digit)
 			_orb(s*0.86,row,3.1,0.62,0.61,0.64,digit)
 		_orb(-s*0.85,-10.16,2.57,1.21,1.32,1.45,hand)
-		if s<0 and item!="":
+		if s==(1 if bow_left else -1) and item!="":
 			var angle := Vector3(0.34,-0.28,0.15)
 			if item=="bow": angle = Vector3(0.16,-2.40,0.0)
-			_part("item",0,-10.5,2.48,"elbow-1",angle,Vector3.ONE*0.76)
+			_part("item",0,-10.5,2.48,"elbow"+str(s),angle,Vector3.ONE*0.76)
 			_equipment(item,tier)
 		if s>0 and hand_item in ["shield","buckler"] and item!="bow":
 			_part("shield",0,-10.5,5.65,"elbow1",Vector3(0.18,0.21,-0.06),Vector3.ONE*0.84)
@@ -958,8 +1142,13 @@ func _person(race:String,job:String,gear:String="",tier:int=0,look:Dictionary={}
 	if look.has("headgear"):
 		hat = {"helmet":"warrior","hood":"merchant","mask":"rogue","crown":"none"}[look.headgear]
 		primary = look.headgear_tint
+	if dyed and hat in ["rogue","merchant","cleric","king","wizard"]:
+		primary = accent
+		secondary = Color(accent).darkened(0.21).to_html(false)
 	if job=="risen" and variant in [2,5]: hat="warrior"
+	if dyed and hat=="warrior": _inlay = {WINE:accent,RED:accent}
 	_headwear(hat,primary,secondary)
+	_inlay = {}
 	if royal or look.get("headgear","")=="crown":
 		_part("crown",0,2.73,-0.3,"head",Vector3.ZERO,Vector3.ONE*0.57)
 		_crown(0,TEAL if job=="king" else EMBER)
@@ -1215,11 +1404,161 @@ func _brute(kind:String):
 			_part("item",0,-16,4.3,"arm-1",Vector3(0.34,-0.27,0.15),Vector3.ONE*1.45)
 			_equipment("pick" if boss else ("mace" if ogre else "axe"))
 
-func _creature(kind:String):
+## The Harrow is a pursuer with a long bowed spine, weighted wrists and an
+## eye line held level while its shoulders twist. The jaw opens on pursuit.
+func _harrow(variant:int):
+	var skin:String = ["d3c6ad","b5b9ad","cbb49e"][variant]
+	var bruise := "89776a"
+	var soot := "221d1c"
+	var scar := "5b2b29"
+	_part("body",0,22.87,0)
+	_loft([[-2.1,8.43,6.1],[1.9,10.41,6.4],[4.7,6.48,5.01,-1.1],[8,6.43,4.43,-1.68],[13.18,11.11,6.3,-2.2],[16.2,16.38,7.74,-1.6],[19.31,12.71,6.48,-1],[20.5,5.81,5.43,0.1]],skin,10)
+	_loft([[-5.1,11.73,8.11,-0.46],[-1.3,11.52,7.34],[2.23,10.87,6.95],[3.1,8.63,5.91]],"483930",10)
+	_tube(Vector3(0,17.2,-1.8),Vector3(0,22.16,2.81),2.78,1.69,skin)
+	_tube(Vector3(0,21.33,1.81),Vector3(0,24.31,6.44),1.73,1.62,skin)
+	_tube(Vector3(0.15,4.81,1.61),Vector3(-0.14,15.18,2.12),0.22,0.11,scar)
+	for i in 13:
+		var top := Vector3(0,4.1+i*1.46,-3.74-1.87*sin(i*0.27))
+		_orb(top.x,top.y,top.z,2.4,1.68,2.17,bruise)
+		_tube(top,top+Vector3(0,1.7,-1.8-(i%3)),0.61,0.05,BONE)
+	for s in [-1,1]:
+		_orb(s*7.27,17.43,-0.6,6.43,5.92,7.13,skin)
+		_tube(Vector3(0.39*s,15.67,2.36),Vector3(7.4*s,18.72,1.74),0.47,0.85,bruise)
+		for i in 7:
+			var rib := Vector3(s*(3.49+i*0.56),8+i*1.32,0.93+0.34*sin(i))
+			_tube(Vector3(s*0.39,7.18+i*1.31,1.37+i*0.15),rib,0.31,0.46,skin)
+			_tube(rib,rib+Vector3(0.47*s,0.37,-3.36),0.43,0.29,bruise)
+			_tube(Vector3(s*0.5,7.11+i*1.06,1.89),Vector3(-0.45*s,7.36+i*1.06,1.93),0.105,0.12,soot)
+		for i in 4:
+			var hanging := Vector3(s*(0.79+i*1.25),0.13,2.87-i*0.29)
+			_tube(hanging,hanging+Vector3(s*(0.24+i*0.68),-6.31-sin(i+s)*3.4,-i),1.42,0.08,"493632" if i%2 else "302726")
+	for s in [-1,1]:
+		_part("leg"+str(s),s*2.64,0,0,"body")
+		_tube(Vector3.ZERO,Vector3(s*0.79,-10.43,1.74),2.54,1.33,skin)
+		_tube(Vector3(0,-0.51,-1.14),Vector3(s*0.61,-8.93,0.91),1.81,0.87,bruise)
+		_orb(s*0.79,-10.51,1.77,3.13,3.51,3.43,skin)
+		_part("shin"+str(s),s*0.79,-10.51,1.77,"leg"+str(s))
+		_tube(Vector3.ZERO,Vector3(s*0.69,-6.54,-3.51),1.18,0.92,skin)
+		_tube(Vector3(s*0.69,-6.54,-3.51),Vector3(-0.47*s,-11.07,-2.04),0.86,1.18,bruise)
+		_orb(-0.47*s,-11.1,-0.58,3.24,1.88,4.69,skin)
+		for i in 5:
+			var base := Vector3(s*(i*0.62-1.72),-11.39,0.91)
+			_tube(base,base+Vector3(0,-0.55,2.1-i*0.14),0.37,0.12,bruise)
+		_part("arm"+str(s),s*7.89,17.46,0,"body")
+		_tube(Vector3.ZERO,Vector3(2.47*s,-12.87,-1.87),2.21,1.12,skin)
+		_tube(Vector3(0,-1.92,-0.77),Vector3(2.42*s,-11.57,-2.79),1.61,0.74,bruise)
+		_orb(2.47*s,-12.87,-1.87,3.13,3.82,3.66,skin)
+		_part("elbow"+str(s),2.47*s,-12.87,-1.87,"arm"+str(s))
+		_tube(Vector3.ZERO,Vector3(-1.1*s,-13.31,3.07),1.81,0.85,skin)
+		_tube(Vector3(s*0.69,-0.86,0),Vector3(-0.26*s,-12.56,2.89),1.07,0.46,bruise)
+		for i in 4:
+			_orb(-s*0.88,-10.22-i*0.72,2.43+i*0.14,2.37,0.74,2.38,soot if i%2 else scar)
+		_orb(-s*1.15,-15.19,3.72,3.79,4.94,2.34,skin)
+		for i in 5:
+			var p := Vector3(s*(i-3)*0.84,-16.31,3.91)
+			var knuckle := p+Vector3((i-2)*0.41*s,-4.51+absf(i-2)*0.67,1.74)
+			var tip := knuckle+Vector3(-0.49*s,-2.51,1.67)
+			_tube(p,knuckle,0.53,0.39,skin)
+			_orb(knuckle.x,knuckle.y,knuckle.z,0.95,1.1,0.94,bruise)
+			_tube(knuckle,tip,0.36,0.27,bruise)
+			_tube(tip,tip+Vector3(-0.54*s,-0.9,-1.75),0.32,0.025,soot)
+	_part("head",0,24.57,6.19,"body")
+	_loft([[-2.32,4.91,4.31,0.42],[-0.75,6.23,6.74],[1.16,6.88,7.49,-0.61],[3.61,6.21,6.44,-1.23],[4.73,3.74,5.33,-1.49],[5.08,1.44,2.18,-1.8]],skin,10)
+	_orb(0,-2.21,2.11,5.14,4.23,2.46,"220d0d")
+	_tube(Vector3(0,1.22,2.84),Vector3(0,-0.89,3.82),0.32,0.45,bruise)
+	for s in [-1,1]:
+		_orb(s*1.56,0.61,2.87,2.63,1.84,1.64,"150e0e",0,-s*0.32)
+		_orb(s*1.49,0.53,3.69,0.4,0.39,0.42,"ffeeb9",0.93)
+		_tube(Vector3(s*0.29,1.66,3.14),Vector3(s*2.72,1.03,2.36),0.46,0.34,skin)
+		_tube(Vector3(s*1.87,0.09,3.43),Vector3(s*2.27,-1.93,2.77),0.14,0.21,scar)
+		_tube(Vector3(s*2.9,-0.13,1.51),Vector3(s*1.83,-2.55,2.49),0.53,0.28,skin)
+		for i in 4:
+			var pos := Vector3(s*(0.31+i*0.57),-0.92,3.39-i*0.11)
+			_tube(pos,pos+Vector3(-0.12*s,-1.08+0.41*sin(i),0.37),0.36,0.07,BONE)
+		for i in range(3+variant):
+			var tuft := Vector3(s*(1.21+i*0.47),4.16-i*0.42,-2.19)
+			_tube(tuft,tuft+Vector3(s*1.31,-6.7+sin(i),-2.4),0.37,0.11,soot)
+	_part("jaw",0,-0.53,-0.23,"head")
+	_orb(0,-3.61,2.24,4.71,1.31,3.16,skin)
+	for s in [-1,1]:
+		_tube(Vector3(s*2.46,-0.23,0),Vector3(s*1.81,-3.49,2.61),0.48,0.71,bruise)
+		for i in 4:
+			var p := Vector3(s*(0.26+i*0.51),-3.32,3.5-i*0.16)
+			_tube(p,p+Vector3(-0.1*s,1.19+0.38*sin(i),0.29),0.31,0.05,BONE)
+
+func _spider(crystal:bool,variant:int):
+	var shell:String = ["36282c","726452","35393b","502325","776b52","262837"][variant]
+	var seam:String = ["8e4838","463531","8f927b","7e6b58","726348","533349"][variant]
+	var eye:String = ["fb572a","a6f48e","ffb435","f42e1d","c5f599","d1499e"][variant]
+	var foot := "20191e"
+	if crystal:
+		shell = ["344558","4f385f","325355"][variant]
+		seam = ["508893","9c697b","6fb171"][variant]
+		eye = ["8ff8ff","da97ff","7bffb1"][variant]
+	_part("body",0,8.35,0)
+	_orb(0,0,1.42,12.21,8.94,13.51,shell)
+	_loft([[-4.17,6.11,8,6],[-1.43,10.64,10.56,6.66],[1.41,11.71,10.66,6.67],[4.24,8.77,6.93,5.34]],shell,9)
+	for side in [-1,1]:
+		for i in 4:
+			var p := Vector3(side*(1.49+i*0.93),0.46+(i%2)*1.64,11.98-i*0.54)
+			var d := 2.37-i*0.29
+			_orb(p.x,p.y,p.z,d,d,d,foot)
+			_orb(p.x,p.y,p.z+d*0.38,d*0.71,d*0.68,d*0.5,eye,0.84)
+			_orb(p.x-0.15,p.y+0.21,p.z+d*0.63,d*0.19,d*0.17,d*0.12,LINEN,1.0)
+		_tube(Vector3(0.31*side,2.63,10.4),Vector3(3.88*side,3.74,8.56),0.59,0.55,seam)
+		for i in 4:
+			_tube(Vector3((3.21+i*0.42)*side,1.31,8.32),Vector3((5.26+i*0.67)*side,1.89+i*0.95,8.81),0.44,0.02,foot)
+	for side in [-1,1]:
+		_part("fang"+str(side),side*2.61,-1.47,10.74,"body")
+		_orb(0,0,0,4.27,4.15,4.38,seam)
+		_tube(Vector3.ZERO,Vector3(side*1.12,-2.11,3.81),1.72,0.93,foot)
+		_tube(Vector3(side*1.12,-2.11,3.81),Vector3(-side*0.76,-4.54,4.09),1.01,0.51,SHADE)
+		_tube(Vector3(-side*0.76,-4.54,4.09),Vector3(-side*2.21,-4.81,2.84),0.54,0.015,BONE)
+		_tube(Vector3(1.3*side,0.18,0),Vector3(4.08*side,-0.81,2.72),0.93,0.73,shell)
+		_tube(Vector3(4.08*side,-0.81,2.72),Vector3(3.1*side,-3.98,5.41),0.74,0.021,seam)
+	_part("abdomen",0,1.43,-4.21,"body")
+	_loft([[-5.36,6.1,8.3,-4.71],[-2.84,11.9,15.6,-5.55],[1.21,14.79,18.6,-5.57],[5.39,13.2,15.6,-6.08],[8.76,7.31,8.7,-6.52],[9.24,4.13,4.51,-6.48]],shell,10)
+	for side in [-1,1]:
+		for i in 5:
+			var top := Vector3(side*(3.04+i*0.58),8.41-i*1.21,-10.78+i*2.71)
+			_tube(top,top+Vector3(side*1.27,-1.76,0.91),0.58,0.32,seam)
+			if crystal or variant in [2,3,5]:
+				var end := top+Vector3(side*3.87,5.2+sin(i)*2,-3.7)
+				_tube(top,end,1.62 if crystal else 0.89,0.02,eye if crystal else seam,0.54 if crystal else 0.0,5)
+			elif variant in [1,4]:
+				for j in 3:
+					_orb(top.x+sin(j)*1.7,top.y-0.42*j,top.z+0.83*j,2.73,2.64,2.79,"b0a98a" if j%2 else "8e895c")
+	for i in 5:
+		_orb(0,9.01-absf(i-2)*0.42,-10.3+i*1.8,4.45-absf(i-2)*1.39,1.1,2.2,seam if i%2 else eye,0.29)
+	for side in [-1,1]:
+		for i in 4:
+			var key := "%s%s"%[side,i]
+			_part("leg"+key,side*4.41,0.4,5.57-3.41*i,"body")
+			var knee := Vector3(side*(9.71+sin(i)*1.47),6.73+1.21*cos(i),0)
+			_tube(Vector3.ZERO,knee*0.37,1.37,1.04,foot)
+			_tube(knee*0.31,knee,1.25,0.81,shell)
+			_tube(knee*0.64,knee*0.72,1.19,1.14,seam)
+			for j in 4:
+				var p := knee*(0.3+j*0.16)
+				_tube(p,p+Vector3(side*0.71,2.16+j*0.31,0.39),0.32,0.018,seam)
+			_part("joint"+key,knee.x,knee.y,0,"leg"+key)
+			var bend := Vector3(side*5.31,-7.26,0)
+			var point := Vector3(side*6.31,-8.75-knee.y,0)
+			_orb(0,0,0,2.46,2.78,2.52,seam)
+			_tube(Vector3.ZERO,bend,1.11,0.73,shell)
+			_tube(bend,point,0.79,0.22,foot)
+			_tube(point+Vector3(-side*0.23,1.59,0),point+Vector3(-side*0.7,-0.25,0.38),0.39,0.035,SHADE)
+			for j in 4:
+				var p := bend*(0.47+j*0.14)
+				_tube(p,p+Vector3(side*1.4,0.26+j*0.31,0.29),0.25,0.027,foot)
+
+func _creature(kind:String,variant:int=0):
 	match kind:
 		"imp","bat":
 			_part("body",0,21,0)
 			var bat := kind=="bat"
+			if variant==1: _inlay = {DARK:"5a3b2e",RED:"852825",EMBER:"9ddffe",HONEY:"a4d4fa"}
+			if variant==2: _inlay = {DARK:"655c61",RED:"464048",EMBER:"c76ae3",HONEY:"ca6cdd"}
 			_box(0,0,0,7,10,6,DARK if bat else RED)
 			_box(0,6.5,1,11,9,9,DARK if bat else "cd4232")
 			_box(0,4.5,5,8,2,2,INK)
@@ -1252,8 +1591,14 @@ func _creature(kind:String):
 					_plane(joint,tips[j],fold,tips[j+1],cloth)
 					_plane(joint,tips[j+1],fold,tips[j],cloth)
 					_tube(joint,tips[j+1],0.48,0.07,INK)
+				if variant>0:
+					for j in 3:
+						_tube(joint,Vector3((6+j*2)*s,10+j*variant,2.3),0.57,0.03,SHADE)
+			_inlay = {}
 		"slime":
 			_part("body")
+			if variant==1: _inlay = {"258c6d":"704120","58ce64":"bb7126","b1eb58":"e8863c","dbff9a":"ffd265","289354":"933d21"}
+			if variant==2: _inlay = {"258c6d":"252735","58ce64":"662d56","b1eb58":"974e6d","dbff9a":"da546e","289354":"551b31"}
 			_box(0,2,0,18,4,16,"258c6d",0.24)
 			_box(0,5,0,15,5,14,"58ce64",0.32)
 			_box(-1,8,0,10,4,11,"b1eb58",0.32)
@@ -1263,12 +1608,15 @@ func _creature(kind:String):
 				_box(s*3,5.25,7.11,2.8,2.5,1,INK,0,s*0.27)
 				_box(s*2.7,5.4,7.5,1.3,1.36,1,HONEY,1)
 				_box(s*7,2,s*6,6,3.8,5,"289354",0.29)
-		"spider","crystalspider","scarab":
+			if variant==2:
+				for i in 8:
+					var a := TAU*i/8
+					_orb(sin(a)*5.4,5.5+cos(a)*3.35,7.09,1.93,1.77,0.89,INK)
+					_orb(sin(a)*5.4,5.5+cos(a)*3.35,7.67,0.71,0.74,0.55,EMBER,0.77)
+			_inlay = {}
+		"scarab":
 			_part("body",0,6,0)
-			var crystal := kind=="crystalspider"
-			var beetle := kind=="scarab"
-			if crystal: _inlay = {RED:TEAL,INK:"22526c",DARK:"3689ae",EMBER:"f9e6fa","613a53":"7454ba"}
-			if beetle: _inlay = {RED:GILT,INK:"234048",DARK:"3a7360",EMBER:TEAL,"613a53":BRASS}
+			_inlay = {RED:GILT,INK:"234048",DARK:"3a7360",EMBER:TEAL,"613a53":BRASS}
 			_box(0,2.6,-4,12,10,13,"332237")
 			_box(0,7,-5,9.5,4,9,INK)
 			_box(0,9,-5,3,1.24,6,RED)
@@ -1279,15 +1627,10 @@ func _creature(kind:String):
 				_box(s*2.2,2.64,8,0.86,0.87,1,EMBER,0.79)
 				_tube(Vector3(s*3.4,-0.76,7.91),Vector3(s*2.84,-3.1,10.38),1.25,0.83,BONE)
 				_tube(Vector3(s*2.84,-3.1,10.38),Vector3(s*1.31,-4.75,10.71),0.84,0.03,SHADE)
-				if crystal:
-					for i in 3:
-						_box(s*(3+i),9,-7+i*4,3,12-i*2,3.3,"60dcff",0.46,-s*0.25)
-						_box(s*(4.2+i),15-i,-7+i*4,1.5,2,1.5,"dcf9ff",1,-s*0.25)
-				if beetle:
-					_box(s*4,3,-2,7.2,12,18,"379783")
-					for j in 4: _box(s*4,4,-8+j*4,7.7,11,0.8,GILT)
-					_box(s*3.85,3,11.1,2,7,2.4,GILT,0,s*0.22)
-					_box(s*2.45,6.35,10.9,1.68,3.6,2.2,GILT,0,s*0.72)
+				_box(s*4,3,-2,7.2,12,18,"379783")
+				for j in 4: _box(s*4,4,-8+j*4,7.7,11,0.8,GILT)
+				_box(s*3.85,3,11.1,2,7,2.4,GILT,0,s*0.22)
+				_box(s*2.45,6.35,10.9,1.68,3.6,2.2,GILT,0,s*0.72)
 			for s in [-1,1]:
 				for j in 4:
 					_part("leg%s%s"%[s,j],s*4.5,0.5,6-4*j,"body")
@@ -1298,6 +1641,8 @@ func _creature(kind:String):
 			_inlay = {}
 		"rat":
 			_part("body",0,5,0)
+			if variant==1: _inlay = {LEATHER:"676361","805049":"76716b","8c6553":"645952",EMBER:"f9c258"}
+			if variant==2: _inlay = {LEATHER:"42332a","805049":"614e43","8c6553":"4a2725",EMBER:"91efa0"}
 			_box(0,1,-2,11,9,15,LEATHER)
 			_box(0,4,-3,9,5,11,"8c6553")
 			_box(0,0,6,9.7,8,8,"805049")
@@ -1310,9 +1655,16 @@ func _creature(kind:String):
 				_box(s*3.3,1.42,9.8,2.4,2.2,1.8,INK)
 				_box(s*3.1,1.42,10.61,1.26,1.37,0.72,EMBER,1)
 				_box(s*0.86,-3.35,12,1.23,2.43,1.82,BONE)
+				if variant>0:
+					for i in 6:
+						var p := Vector3(2.06*s,4.56,-7+2*i)
+						_tube(p,p+Vector3(0.82*s,variant*1.8+sin(i),-3.34),0.73,0.01,INK)
+				if variant==2:
+					_tube(Vector3(2.12*s,-1.47,11.3),Vector3(2.72*s,-3.56,14.15),0.81,0.08,SHADE)
 				for j in 2:
 					_box(s*5,-1.56+j,11.93,6.5,0.4,0.5,SHADE,0,s*(j-0.5)*0.55)
 					_box(s*4.4,-4,6-j*11,3.3,2,4.8,"b36969")
+			_inlay = {}
 		"bogqueen","toad":
 			_part("body")
 			if kind=="toad": _inlay = {"3a7752":"826348","73ac58":"b47a4e","a9b660":"ffbf71","8bbb46":"c88757","6b964b":"a6653c","4c7842":"895939","79a94c":"ecac60","437648":"a36a35","557e40":"69412e","b6d954":"d7a048","c7ef60":"ffd56a","aef951":"ffc05e"}
@@ -1519,7 +1871,7 @@ func _portal():
 	_box(0,0,0,1.4,1.4,2.8,TEAL,1,PI/4)
 
 
-func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:float=0,cast:float=0):
+func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:float=0,cast:float=0,draw:float=0.0,swim:float=0.0):
 	var rig:Dictionary = model.get_meta("rig")
 	var kind:String = model.get_meta("kind")
 	var origin:Vector3 = model.get_meta("origin")
@@ -1590,7 +1942,34 @@ func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:fl
 			for s in [-1,1]:
 				for j in [-1,1]:
 					rig["paw%s%s"%[s,j]].rotation.x = s*j*stride*0.62 - j*pulse*0.37
-		"spider","crystalspider","scarab":
+		"harrow":
+			var flinch := sin(time*13.3)*pow(maxf(0.0,cos(time*2.19)),13)
+			body.position += Vector3(1.43*stride,0.42*breathe-1.4*absf(stride),strike*6.5)
+			body.rotation = Vector3(0.15+walk*0.16+strike*0.36-lunge*0.19,-0.21*stride,0.07*stride)
+			rig.head.rotation = Vector3(-body.rotation.x+0.11*breathe,0.13*stride+0.21*flinch,0.29+0.22*flinch-0.19*walk)
+			rig.jaw.rotation.x = 0.16+0.16*breathe+0.49*walk+0.36*pulse
+			for side in [-1,1]:
+				var s := str(side)
+				rig["leg"+s].rotation = Vector3(side*stride*0.45-body.rotation.x-0.09,0.17*side,0.025*side)
+				rig["shin"+s].rotation.x = 0.03+walk*0.63*maxf(0,side*cos(time*9))
+				rig["arm"+s].rotation = Vector3(-0.37-side*stride*0.41-1.33*strike,0,side*(0.057+0.2*lunge))
+				rig["elbow"+s].rotation.x = 0.28-0.51*lunge-0.41*walk+side*0.12*breathe
+		"spider","crystalspider":
+			var scurry:float = time*(14.9+model.get_meta("variant",0)*0.63)
+			for s in [-1,1]:
+				for j in 4:
+					var key := "%s%s"%[s,j]
+					var phase:float = scurry + (j%2)*PI + s*PI*0.5 + j*0.29
+					var lift := maxf(0,sin(phase))*walk
+					var level:float = s*(lift*0.17-0.034*breathe+0.19*lunge)
+					rig["leg"+key].rotation = Vector3(0,s*(j-1.5)*0.54+cos(phase)*walk*0.24,level)
+					rig["joint"+key].rotation.z = -level*0.61+s*0.07*lift
+				rig["fang"+str(s)].rotation = Vector3(0.16*breathe-0.31*lunge,-s*(0.08+strike*0.67-lunge*0.35),s*sin(time*10)*0.077)
+			body.position.y += 0.49*breathe+0.61*absf(sin(scurry))*walk-1.73*lunge+strike*3.81
+			body.position.z += 6.14*strike
+			body.rotation = Vector3(strike*0.24-lunge*0.17,walk*sin(scurry*0.5)*0.13,hurt*0.18+walk*cos(scurry)*0.05)
+			rig.abdomen.rotation.x = 0.13*breathe-0.16*strike
+		"scarab":
 			for s in [-1,1]:
 				for j in 4:
 					var leg:Node3D = rig["leg%s%s"%[s,j]]
@@ -1674,19 +2053,13 @@ func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:fl
 			if rig.has("lamp"):
 				rig.lamp.visible = casting<0.28
 				rig.lamp.rotation.x = 0.41-0.13*breathe+0.19*stride
-			if rig.has("item"):
+			if rig.has("fist1"):
+				var archery := "bow" if rig.item.get_parent()==rig.elbow1 else "crossbow"
+				var shape:String = model.get_meta("shape",archery if model.get_meta("bow") else "greatsword")
+				MOTION.actor(model,shape,draw,attack,guarding,casting,lunge,strike,stride)
+			elif rig.has("item"):
 				var item:Node3D = rig.item
-				if model.get_meta("bow"):
-					var archer:Node3D = rig["arm-1"]
-					archer.rotation.x = -0.97 - 0.46*pulse + 0.06*stride
-					archer.rotation.z = -0.05
-					var bow_angle := Vector3(-0.06,-2.55-0.48*pulse,0.19)
-					if model.get_meta("shape","")=="crossbow":
-						archer.rotation.x = -0.68-0.72*pulse
-						bow_angle = Vector3(-0.21+0.21*pulse,-2.96-0.18*pulse,0.04)
-					item.basis = archer.basis.inverse() * Basis.from_euler(bow_angle).scaled_local(Vector3.ONE*0.79)
-					rig.arm1.rotation = Vector3(-0.18-0.89*pulse,0,-0.78*pulse)
-				else:
+				if not model.get_meta("bow"):
 					if kind in ["minotaur","foreman","ogre"]:
 						rig["arm-1"].rotation.x -= 0.34
 					item.rotation.x = (0.64 if rig.has("shin1") else 0.34)+2.28*strike+0.26*lunge
@@ -1705,6 +2078,11 @@ func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:fl
 					if kind=="skeleton":
 						item.rotation.x += 0.38 + 0.14*breathe
 						item.rotation.z += 0.22
+			if model.get_meta("gear","")=="unarmed":
+				rig["arm-1"].rotation.x -= 0.39+0.26*strike
+				rig["arm-1"].rotation.z += 0.39*strike
+			if swim>0.001:
+				MOTION.swim_actor(rig,time,move,swim,rig.has("fist1"))
 
 func _bend(limb:Node3D,pivot:Vector3,angle:float):
 	var rotation := Basis(Vector3.RIGHT,angle)
@@ -1884,6 +2262,53 @@ func set_limb(model:Node3D,limb:String,shown:bool):
 		if not shown:
 			for slot in ["off","guard","palm","sleeve-1"]: rig[slot].visible = false
 
+## Effects are local-only children of the model root. Opposite sides of the
+## network can independently disable gore without changing the animation.
+func bleed(model:Node3D,amount:float,time:float):
+	amount = clampf(amount,0,1)
+	if amount<=0.001 and model.get_meta("bleed_amount",0.0)<=0.001: return
+	var rig:Dictionary = model.get_meta("rig")
+	var paint:ShaderMaterial = model.get_meta("paint")
+	paint.set_shader_parameter("bleeding",amount)
+	model.set_meta("bleed_amount",amount)
+	if rig.has("main"): return
+	if not model.has_meta("bleeder"):
+		if not _cache.has("wounds"):
+			_start()
+			_part("pool")
+			_orb(0,0,0,10.6,0.14,8.3,"470d10")
+			for i in 19:
+				var a := i*2.39996
+				var radius := 2.87+0.31*i
+				var w := 4.61-0.22*i
+				_orb(radius*cos(a),-0.04,radius*sin(a),w,0.11,w*0.71,"6c1615" if i%2 else "420e13")
+			_part("drops")
+			for j in 7:
+				_orb(sin(j*6.7)*1.41,cos(j*4.7)*1.83,sin(j*2.47)*1.61,0.26+j*0.05,0.66+j*0.14,0.42,"92241b",0.12)
+			_bake("wounds")
+		var fx:Dictionary = {}
+		for id in ["pool","drops","spray"]:
+			var piece := MeshInstance3D.new()
+			piece.mesh = _cache.wounds["pool" if id=="pool" else "drops"].mesh
+			piece.material_override = paint
+			piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rig.root.add_child(piece)
+			fx[id] = piece
+		model.set_meta("bleeder",fx)
+	var blood:Dictionary = model.get_meta("bleeder")
+	for key in blood: blood[key].visible = amount>0.001
+	if amount<=0.001: return
+	var scale := 0.39+amount*0.66
+	blood.pool.position = Vector3(0,0.23,1.21)
+	blood.pool.scale = Vector3(scale,1,scale)
+	for i in 2:
+		var drip:Node3D = blood["drops" if i==0 else "spray"]
+		var p := fposmod(time*1.81+i*0.5,1.0)
+		var y := maxf(3.1,rig.body.position.y+3.82)
+		drip.position = Vector3((2*i-1)*(2.49+3.66*p),y*(1.0-p*p),3.61+2.78*p)
+		drip.scale = Vector3.ONE*(0.17+amount*0.78)
+		drip.rotation.y = time*1.26+i*PI
+
 
 ## Fracture in rig space. The host can send a single seed and elapsed time
 ## instead of synchronizing a collection of rigid bodies. Seeking to 0
@@ -1909,17 +2334,38 @@ func death(model:Node3D,progress:float,seed:int=0):
 	var roll := seed_rng.randf_range(-0.45,0.45)
 	var fall := smoothstep(0.0,0.73,t)
 	var air := sin(PI*fall)
+	if model.get_meta("bleed_amount",0.0)>0.001 and model.has_meta("bleeder"):
+		var blood:Dictionary = model.get_meta("bleeder")
+		blood.pool.scale = Vector3(0.73+fall,1,0.61+fall*1.35)
+		blood.pool.position.z = -fall*4.13
+		for i in 2:
+			var spray:Node3D = blood["spray" if i==0 else "drops"]
+			var flight := clampf(t*1.87-i*0.17,0,1)
+			spray.position = Vector3((i*2-1)*flight*12.6,(body.position.y+4)*(1-flight*flight)+4.39*sin(PI*flight),2.5-flight*6.1)
+			spray.visible = flight<0.98
 	var big := kind in ["foreman","troll","minotaur","ogre","flesh"]
 	var broken := kind in ["skeleton","husk","plague","flesh","crawler","boneking","king"]
 	var start:Transform3D = initial.body
 	var floor_height := 4.7 if big else 2.7
 	if not rig.has("head"):
+		if kind in ["spider","crystalspider"]:
+			body.rotation.z = fall*(2.94+roll)+sin(t*28.0)*0.17*air
+			body.position.y = lerpf(start.origin.y,7.8,fall)+air*6.27
+			for side in [-1,1]:
+				for j in 4:
+					var key := "%s%s"%[side,j]
+					rig["leg"+key].rotation.z -= side*(0.94*fall+0.23*air*sin(36*t+j))
+					rig["joint"+key].rotation.z -= side*0.84*fall
+			return
 		body.scale = start.basis.get_scale().lerp(start.basis.get_scale()*Vector3(1.14,0.24,1.1),fall)
 		body.rotation.z = roll*fall
 		body.position.y = lerpf(start.origin.y,0.68,fall)+air*2.12
 		return
-	body.rotation = Vector3(-fall*1.59,roll*fall,0.29*air)
+	var bounce := maxf(0.0,sin((t-0.71)*PI/0.22))*float(t>=0.71)
+	var pitch := -1.59 if kind!="crawler" else 1.57
+	body.rotation = start.basis.get_euler().lerp(Vector3(pitch,roll,0),fall)+Vector3(0.049*bounce,0,0.29*air)
 	body.position = start.origin.lerp(Vector3(1.3*roll,floor_height,-7.1),fall)+Vector3.UP*(air*3.13)
+	body.position.y += bounce*0.56
 	for limb:String in LIMBS:
 		var key:String = LIMBS[limb]
 		if not rig.has(key): continue
