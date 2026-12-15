@@ -1,0 +1,1180 @@
+extends Node3D
+
+const R = preload("res://game/rules.gd")
+const Catalog = preload("res://game/catalog.gd")
+const EXTRA = [["wraith","bat"],["toad","leech"],["ogre","crystalspider"],["scarab","jackal"],["cinderlord","hellhound"]]
+const UNIQUE = {"wraith":[23,9,1.75],"bat":[12,4,3.1],"toad":[32,9,1.9],"leech":[21,5,2.15],"ogre":[52,15,1.4],"crystalspider":[24,7,2.6],"scarab":[38,8,1.65],"jackal":[25,8,2.95],"cinderlord":[41,13,1.5],"hellhound":[29,10,2.8]}
+var feature_states: Array = []
+var hazards: Array = []
+var friendly := false
+var app
+var world
+var actors = {}
+var mobs = []
+var objects = []
+var depth = 1
+var run_seed = 0
+var difficulty = 1
+var me = "solo"
+var host = true
+var online = false
+var h
+var rng = RandomNumberGenerator.new()
+var transition = false
+var town = false
+var sigils = []
+var ward = false
+var scan = 0.0
+var trap_clock = 0.0
+
+func pop():
+	objects.clear()
+	hazards.clear()
+	feature_states.clear()
+	for f in world.features: feature_states.append(f.hp)
+	for a in actors.values():
+		a.chest=-1
+		a.shop=-1
+	mobs.clear()
+	sigils.clear()
+	ward = depth%4==0 and not town
+	if town:
+		var names=["merchant","smith","healer","scholar","stash","rest","portal"]
+		for i in names.size(): prop(names[i],world.rooms[i+1])
+		return
+	rng.seed = run_seed ^ (depth*239)
+	var biome = (depth-1)/4
+	var rooms = world.rooms
+	prop("chest",Vector3(-1.65,0,-2.85))
+	prop("lore",Vector3(1.6,0,-2.95))
+	prop("merchant",Vector3(2.9,0,1.8))
+	prop("portal",world.exit)
+	for index in world.features.size():
+		var f=world.features[index]
+		if not f.has("chest"): continue
+		prop("chest",f.chest)
+		objects[-1].secret=true
+		objects[-1].panel=index
+	for i in range(1,rooms.size()):
+		var p = rooms[i]
+		var last = i==rooms.size()-1
+		if last and ward:
+			enemy(R.BOSS[biome],p+Vector3(1.6,0,0),true)
+			continue
+		var foe = R.ENEMIES[biome][rng.randi_range(0,3)]
+		if i==2 or i==3: foe=EXTRA[biome][i-2]
+		elif rng.randf()<.33: foe=EXTRA[biome][rng.randi_range(0,1)]
+		if i==1 and depth==1: foe = "skeleton"
+		elif i==4: foe="flesh"
+		elif i>3 and rng.randf()<.38: foe=["husk","plague","crawler","rat"][rng.randi_range(0,3)]
+		if i in [3,7]:
+			prop("pedlar" if i==3 else "herbalist",p+Vector3(-2.4,0,2.2))
+		enemy(foe,p+Vector3(.6,0,.65))
+		if foe=="rat" and i>1:
+			enemy("rat",p+Vector3(-1.2,0,1.4))
+			enemy("rat",p+Vector3(1.2,0,1.8))
+		elif i>1 and rng.randf() < .24+depth*.018+.115*(actors.size()-1):
+			enemy(R.ENEMIES[biome][rng.randi_range(0,3)],p+Vector3(-1,0,-1))
+		if not last:
+			var item = ["coin","shrine","chest","barrel","potion","chest","barrel","coin"][i%8]
+			var at = p+Vector3(1.6,0,-1.7)
+			if item=="chest" and rng.randf()<.21: enemy("mimic",at)
+			else: prop(item,at)
+			if i>1 and rng.randf()<.58: prop("trap",p+Vector3(-1.8,0,.45))
+			if i%2==1:
+				prop("drop",p+Vector3(-1.5,0,-1.5))
+				objects[-1].item=Catalog.roll(rng,depth)
+
+	if world.get("wing_end") is Vector3 and world.wing_end!=Vector3.ZERO:
+		prop("echo",world.wing_end)
+
+func enemy(kind,pos,boss=false):
+	pos.y=world.floor_y(pos)
+	var variant=rng.randi_range(0,5)
+	var elite=not boss and depth>=2 and rng.randf()<minf(.19,.03+depth*.008)
+	var b = R.FOES.get(kind,UNIQUE.get(kind,[111,12,1.85]))
+	# Leave time to see the second phase even with a well-tempered weapon.
+	var base_hp=176+depth*22+depth*depth*1.32 if boss else (b[0]*(1+(depth-1)*.16)+depth*2.25)*(1.65 if elite else 1.0)
+	var vitality = roundi(base_hp*[.76,1,1.28][difficulty]*(1+.56*(actors.size()-1)))
+	mobs.append({"kind":kind,"boss":boss,"variant":variant,"elite":elite,"lost":[],"push":Vector3.ZERO,"pos":pos,"hp":vitality,"max":vitality,"players":maxi(1,actors.size()),"power":(b[1]+depth*.91)*(1.23 if elite else 1.0),"speed":float(b[2]),
+		"cd":.7,"atk":0.0,"wind":0.0,"slow":0.0,"stun":0.0,"hurt":0.0,"yaw":0.0,"moving":false,"target":"","angry":false,"rage":false,"goal":pos,"home":pos,"memory":0.0})
+
+func prop(kind,pos):
+	pos.y=world.floor_y(pos)
+	var item={"kind":kind,"pos":pos,"used":false}
+	if kind in R.VILLAGERS: item.hp=42+depth*4
+	if kind=="trap": item.phase=rng.randf()*3.2
+	objects.append(item)
+
+func event(id,text="",sound="",extra={}):
+	if id==me or id=="": local_event(text,sound,extra)
+	if online and host and id!=me: app.room.send({"type":"event","text":text,"sound":sound,"extra":extra},id)
+
+func local_event(_text,_sound,_extra):
+	pass
+
+func grow(id,i,n):
+	if R.learn(actors[id],i,n):
+		event(id,"%s reached rank %d" % [R.SKILLS[i],actors[id].rank[i]],"loot")
+
+func earn(id,n):
+	var a = actors[id]
+	if R.award(a,n):
+		event(id,"Level %d   •   +2 attributes   +1 skill point"%a.level,"level")
+
+func tick(dt):
+	scan -= dt
+	trap_clock += dt
+	process_traps(dt)
+	for id in actors:
+		var a = actors[id]
+		if a.hp<=0: continue
+		for k in ["rest","stealth","cd","haste","parry","riposte","noise","stagger"]: a[k] = maxf(0,a[k]-dt)
+		a.hurt = maxf(0,a.hurt-dt*2.1)
+		a.attack = maxf(0,a.attack-dt*2.4)
+		a.cast = maxf(0,a.cast-dt*2.2)
+		a.mp = minf(R.mp(a),a.mp+dt*(.85+a.stats[3]*.08))
+		if a.rest<=0: a.hp = minf(R.hp(a),a.hp+dt*(.66 if a.race==2 else .33))
+		if a.guard and a.st>0: a.st = maxf(0,a.st-dt*3)
+		elif a.get("sprint",false) and a.rank[6]>=5: a.st=maxf(0,a.st-dt*8)
+		elif not a.get("sprint",false): a.st = minf(R.stamina(a),a.st+dt*(13+a.rank[6]))
+		else: a.st = maxf(0,a.st-dt*11)
+		if a.st<=1 or a.stagger>0: a.guard = false
+		if a.guard and not a.brace and a.get("guard_recovery",0.0)<=0.0:
+			a.parry=.24
+			a.guard_recovery=.82
+		a.guard_recovery=maxf(0,a.get("guard_recovery",0.0)-dt)
+		a.brace=a.guard
+		if not a.guard: a.parry=0.0
+		a.wet=world.water_depth(a.pos)>.08 and a.pos.y-world.floor_y(a.pos)<.25
+	for m in mobs:
+		if m.hp>0: think(m,dt)
+		elif m.has("fall"): m.fall=minf(1.0,m.fall+dt*1.05)
+	for i in range(sigils.size()-1,-1,-1):
+		var seal=sigils[i]
+		seal.time-=dt
+		if seal.time<=0:
+			for id in actors:
+				var a=actors[id]
+				if a.hp>0 and flat(a.pos,seal.pos)<seal.radius:
+					hurt(id,10+depth*1.2,"trap")
+					if seal.chill: a.st=maxf(0,a.st-32)
+			sigils.remove_at(i)
+	if scan<=0: scan=.18
+	for a in actors.values():
+		if a.hp>0: return
+	if not transition:
+		transition=true
+		event("","","bell",{"finish":"fallen"})
+
+func flat(a,b):
+	return Vector2(a.x-b.x,a.z-b.z).length()
+
+func think(m,dt):
+	var players=maxi(1,actors.size())
+	if m.get("players",players)!=players:
+		var ratio=(1+.56*(players-1))/(1+.56*(m.players-1))
+		var health=float(m.hp)/m.max
+		m.max=maxi(1,roundi(m.max*ratio))
+		m.hp=maxf(1,m.max*health)
+		m.players=players
+	m.moving = false
+	if m.get("ticks",0)>0:
+		m.delay-=dt
+		if m.delay<=0:
+			m.delay=.65
+			m.ticks-=1
+			if actors.has(m.source):
+				hit(m.source,m,m.dot,false)
+				if m.hp<=0: return
+	for k in ["cd","slow","stun"]: m[k] = maxf(m[k]-dt,0)
+	m.hurt = maxf(0,m.hurt-dt*4)
+	m.atk = maxf(0,m.atk-dt*2.4)
+	if m.get("push",Vector3.ZERO).length_squared()>.008:
+		move_enemy(m,m.push*dt)
+		m.push=m.push.move_toward(Vector3.ZERO,dt*9)
+	if m.stun>0:
+		m.wind=0.0
+		return
+	m.memory=maxf(0,m.get("memory",0.0)-dt)
+	if scan<=0:
+		var best = 1000.0
+		var chosen = ""
+		for id in actors:
+			var a = actors[id]
+			if a.hp<=0 or a.stealth>0: continue
+			var dist = flat(m.pos,a.pos)
+			if not m.angry and (m.kind=="goblin" and a.race==3 or m.kind=="skeleton" and a.race==4): continue
+			var reach = 16 if m.boss else 10
+			if m.kind=="mimic": reach=2.2
+			if a.sneak:
+				reach*=clampf(.42-.017*a.rank[7]-(.11 if a.race==7 else 0.0),.13,.42)
+				if not a.light: reach*=.65
+			if a.sprint or a.noise>0: reach=maxf(reach,14.5)
+			if m.get("elite",false): reach*=1.22
+			if not m.angry and dist>2 and not a.sprint and a.noise<=0:
+				var view=Vector3(sin(m.yaw),0,cos(m.yaw))
+				if view.dot(m.pos.direction_to(a.pos))<-.25: reach*=.59
+			var spotted=dist<reach and world.clear(m.pos,a.pos)
+			var audible=(a.noise>0 or a.sprint) and dist<7.4
+			if dist<best and (spotted or audible or m.memory>0 and id==m.target and dist<19):
+				if spotted or audible: m.memory=4.6
+				best=dist
+				chosen=id
+		m.target = chosen
+		if chosen!="":
+			var quarry=actors[chosen]
+			var chase=quarry.pos
+			if m.kind in ["rat","crawler","hellhound","goblin","jackal"] and best>2.35 and best<6.6:
+				var side=Vector3.RIGHT.rotated(Vector3.UP,quarry.yaw)*(1.32 if m.get("variant",0)%2 else -1.32)
+				var flank=quarry.pos+side
+				if world.clear(m.pos,flank) and world.clear(flank,quarry.pos): chase=flank
+			m.goal=world.next_step(m.pos,chase)
+			if not m.angry and m.boss: event("","%s bars the way"%mob_name(m),"roar")
+			elif not m.angry: event("","",m.kind,{"at":m.pos})
+			m.angry=true
+	if not actors.has(m.target):
+		m.wind=0.0
+		if m.kind=="troll": m.hp=minf(m.max,m.hp+dt*1.5)
+		if m.memory<=0 and not m.boss: m.angry=false
+		if not m.boss and m.kind!="mimic" and m.has("home"):
+			if scan<=0 and trap_clock>m.get("roam",2.0):
+				# Short seeded routes stay local. Distant enemies sleep until approached.
+				var distance=INF
+				for actor in actors.values(): distance=minf(distance,flat(actor.pos,m.pos))
+				m.roam=trap_clock+3.1+fposmod(m.home.x*3.19+trap_clock,2.6)
+				if distance<22:
+					var direction=Vector3.FORWARD.rotated(Vector3.UP,trap_clock*1.7+m.home.z)
+					var patrol=m.home+direction*1.42
+					m.goal=world.next_step(m.pos,patrol if world.clear(m.home,patrol) and world.surface(patrol)!="lava" else m.home)
+				else: m.goal=m.pos
+			if flat(m.pos,m.goal)>.32 and m.memory<=0:
+				var path=(m.goal-m.pos).slide(Vector3.UP).normalized()
+				m.yaw=atan2(path.x,path.z)
+				move_enemy(m,path*dt*.98)
+		return
+	var a = actors[m.target]
+	if a.hp<=0 or a.stealth>0: return
+	var dist = flat(m.pos,a.pos)
+	if m.boss:
+		m.clock=m.get("clock",2.7)-dt
+		if m.clock<=0:
+			m.clock=3.6 if m.rage else 5.75
+			ritual(m,a)
+	var lost=m.get("lost",[])
+	var ranged = m.kind in ["imp","king","bogqueen","wraith","cinderlord","toad","plague"] and "right_arm" not in lost
+	var reach = 7.8 if ranged else (2.18 if m.boss else 1.52)
+	var line = world.clear(m.pos,a.pos)
+	m.yaw = atan2(a.pos.x-m.pos.x,a.pos.z-m.pos.z)
+	if m.wind>0:
+		m.wind -= dt
+		m.atk=.76+.24*clampf(m.wind/maxf(.01,m.get("swing_time",.5)),0.0,1.0)
+		if m.wind<=0:
+			m.atk=.76
+			m.cd = .82 if m.rage else (1.37 if ranged else .98)
+			var landing=m.get("aim",a.pos) if ranged else a.pos
+			if ranged: event("","","",{"ray":[m.pos+Vector3.UP*1.28,landing+Vector3.UP*1.12,"fire"]})
+			if m.kind in ["plague","cinderlord"]: field_at("",landing,"fire",4+depth*.25)
+			if dist<reach+.19 and line and flat(landing,a.pos)<1.15:
+				var force=m.power*(1.25 if m.rage else 1.0)
+				for limb in ["left_arm","right_arm"]:
+					if limb in lost: force*=.6
+				hurt(m.target,force,"hurt",m.pos,m)
+				if m.kind=="leech": m.hp=minf(m.max,m.hp+8)
+				if m.kind=="crystalspider": a.st=maxf(0,a.st-17)
+				if m.kind=="wraith": a.mp=maxf(0,a.mp-4)
+		return
+	if dist<reach and line:
+		if m.cd<=0:
+			m.wind = .72 if m.boss or ranged else (.28 if m.kind in ["rat","crawler","bat"] else .44)
+			m.swing_time=m.wind
+			m.aim=a.pos
+		elif ranged and dist<3.8 and m.cd>.49 and not m.boss:
+			var back=(m.pos-a.pos).slide(Vector3.UP).normalized()*dt*m.speed*.62
+			if world.surface(m.pos+back)!="lava": move_enemy(m,back)
+		return
+	var dir = (m.goal-m.pos).slide(Vector3.UP).normalized()
+	if dist<2.4 and line: dir = (a.pos-m.pos).slide(Vector3.UP).normalized()
+	var v = m.speed*(1.38 if m.rage else 1.0)*(.4 if m.slow>0 else 1.0)
+	for limb in ["left_leg","right_leg"]:
+		if limb in lost: v*=.54
+	if world.water_depth(m.pos)>.12 and m.kind not in ["toad","leech","wraith","bat","slime","bogqueen"]: v*=.64
+	var to = m.pos+dir*v*dt
+	for other in mobs:
+		if other!=m and other.hp>0 and flat(other.pos,to)<.76:
+			to += (to-other.pos).normalized()*dt
+	move_enemy(m,(to-m.pos).slide(Vector3.UP))
+
+func move_enemy(m,delta):
+	for step in [delta,Vector3(delta.x,0,0),Vector3(0,0,delta.z)]:
+		if step.length_squared()<.0000001: continue
+		var to=m.pos+step
+		if world.clear(m.pos,to):
+			to.y=world.floor_y(to)
+			m.pos=to
+			m.moving=true
+			break
+
+func mob_name(m):
+	if m.boss: return R.WARDENS[(depth-1)/4]
+	return ("Blighted " if m.get("elite",false) else "")+R.NAMES.get(m.kind,"Crystal spider" if m.kind=="crystalspider" else m.kind.capitalize())
+
+func hurt(id,power,sound="hurt",origin=null,enemy_actor=null):
+	var a = actors[id]
+	if a.hp<=0: return
+	var n = maxf(1,power*[.65,1.0,1.34][difficulty]*40.0/(40+2*(a.armor+a.ward)))
+	var facing=origin!=null and Vector3.FORWARD.rotated(Vector3.UP,a.yaw).dot((origin-a.pos).slide(Vector3.UP).normalized())>.12
+	var perfect=false
+	if facing and a.guard and a.st>=5 and a.attack<.55 and a.stagger<=0:
+		var shield="shield" in a.worn
+		perfect=a.parry>0
+		a.st=maxf(0,a.st-(4 if perfect else (9 if shield else 15)))
+		n*=maxf(.08,((.15 if a.job==0 else .33) if shield else .67)-.012*a.rank[4])
+		if a.rank[4]>=5: a.st=minf(R.stamina(a),a.st+3)
+		grow(id,4,1)
+		sound="parry" if perfect else "guard"
+		if perfect:
+			a.parry=0.0
+			a.riposte=1.25
+		if enemy_actor!=null and flat(a.pos,origin)<2.8 and (perfect or (a.job==8 and shield)):
+			enemy_actor.stun=.21 if enemy_actor.boss else .76
+			enemy_actor.push=a.pos.direction_to(origin).slide(Vector3.UP)*(5.0 if a.job==8 else 2.0)
+		if a.st<2: a.stagger=.8
+		fx("metal",a.pos+Vector3.UP*1.18+a.pos.direction_to(origin)*.73)
+	a.hp=maxf(0,a.hp-(0 if perfect else maxi(1,roundi(n))))
+	a.rest=6.0
+	a.hurt=.25 if perfect else 1.0
+	grow(id,5,n*.4)
+	event(id,"Parry!" if perfect else "",sound,{"hurt":not perfect})
+	if a.hp<=0: event("",a.tag+" has fallen","roar")
+
+func find_target(a,reach=2.75,arc=.66):
+	var closest = INF
+	var found = -1
+	var front = Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
+	for i in mobs.size():
+		var m = mobs[i]
+		if m.hp<=0: continue
+		var d = (m.pos-a.pos).slide(Vector3.UP)
+		var f = front.dot(d.normalized())
+		var len=d.length()
+		if reach>5.0:
+			var allowance=clampf(atan2(.68,len)+.05,.085,.34)
+			if f<cos(allowance): continue
+		if absf(a.get("pitch",0.0))>.24:
+			var torso=.44 if m.kind in ["rat","toad","leech","spider","slime","scarab"] else 1.09
+			var y=atan2(m.pos.y+torso-a.pos.y-(1.08 if a.sneak else 1.45),len)
+			if absf(y-a.pitch)>.16+atan2(1.12,len): continue
+		var rating = d.length()*(1.4-f)
+		if d.length()<=reach and (d.length()<.66 or f>=arc) and rating<closest and world.clear(a.pos,m.pos):
+			closest=rating
+			found=i
+	return found
+
+func strike(id,magic):
+	var a = actors[id]
+	if a.cd>.001: return
+	var w = a.wpn
+	var s = a.spell
+	var ranged = magic or w in [3,5]
+	if a.guard or a.stagger>0: return
+	var reach=18.0 if ranged else 2.72
+	var i=find_target(a,reach,.965 if ranged else .62)
+	var contact=aim(a,reach)
+	if i>=0 and contact.dist+.18<flat(a.pos,mobs[i].pos): i=-1
+	if magic and s not in a.spells and online: return
+	if magic:
+		if a.mp<R.cost(a):
+			event(id,"Not enough mana")
+			return
+		if i==-1 and s==5:
+			event(id,"Aim at a foe")
+			return
+		a.mp -= R.cost(a)
+		a.cast=1.0
+		a.cd=.65
+		event(id,"",R.SPELLS[s])
+		if s==4:
+			for ally in actors.values():
+				if ally.hp>0 and (ally==a or (a.job==4 and flat(a.pos,ally.pos)<7)):
+					ally.hp=minf(R.hp(ally),ally.hp+18+a.stats[3]*2+a.rank[9]*2+(10 if a.rank[9]>=5 else 0))
+			grow(id,9,1)
+			fx("heal",a.pos+Vector3.UP*.73)
+			return
+		if s==6:
+			a.stealth=6.0+a.rank[10]*.5+(4 if a.rank[10]>=5 else 0)
+			grow(id,10,1)
+			fx("shadow",a.pos+Vector3.UP*.54)
+			event(id,"Veiled in shadow")
+			return
+	else:
+		a.attack=1.0
+		a.cd=R.speed(a)
+		event(id,"",R.WEAPONS[w])
+	a.noise=1.55
+	var end=contact.point if i<0 else mobs[i].pos+Vector3.UP*(.42 if mobs[i].kind in ["crawler","rat","spider","leech"] else 1.05)
+	if ranged:
+		var muzzle=a.pos+Vector3.UP*(.95 if a.sneak else 1.32)+Vector3(.21,0,-.42).rotated(Vector3.UP,a.yaw)
+		event("","","",{"ray":[muzzle,end,R.SPELLS[s] if magic else R.WEAPONS[w]]})
+	if magic and s in [1,2,3]:
+		var at=end
+		if i<0 and a.pitch>=-.12 and contact.kind in ["wall","air"]: at=a.pos+Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*minf(4.6,contact.dist)
+		if contact.kind=="feature" and i<0: at=at.move_toward(a.pos,.58)
+		field_at(id,at,["","fire","ice","shock"][s],3+a.stats[3]*.7+a.rank[8])
+	if i<0:
+		impact(id,contact,roundi(9+2*a.stats[3]+a.level) if magic else R.atk(a),w==5 and not magic)
+		a.stealth=0.0
+		return
+	var m = mobs[i]
+	var damage = R.atk(a)
+	if magic:
+		damage = [10,16,12,14,0,9,0][s]+a.stats[3]*2+2*a.rank[8]+a.level
+		grow(id,8,1)
+		if a.rank[8]>=5: damage=roundi(damage*1.12)
+		if s==2: m.slow=4.0
+		if s==5:
+			a.hp=minf(R.hp(a),a.hp+damage*(1.04 if a.job==7 else .52))
+			grow(id,9,1)
+	else:
+		grow(id,R.SCHOOLS[w],1)
+		if not ranged and not m.boss:
+			m.push=a.pos.direction_to(m.pos).slide(Vector3.UP)*((3.6 if w in [1,4] else 1.67)+(1.55 if a.race==6 else 0.0))
+		if a.job==6 and a.riposte>0:
+			damage*=2
+			a.riposte=0.0
+		if a.job==5 and w==5 and flat(a.pos,m.pos)>=6: damage=roundi(damage*1.3)
+		if not ranged and a.get("sprint",false) and a.st>=18:
+			a.st-=18
+			damage=roundi(damage*1.4)
+			if not m.boss:
+				m.stun=.36
+				m.push=a.pos.direction_to(m.pos).slide(Vector3.UP)*5.1
+		if w==1 and a.rank[1]>=5 and m.hp==m.max: damage=roundi(damage*1.3)
+		if w==5 and a.rank[3]>=5 and flat(a.pos,m.pos)>6: damage=roundi(damage*1.25)
+		if "weapon" in a.worn:
+			var item=Catalog.item(a.worn.weapon)
+			match item.effect:
+				"fire","venom","bleed":
+					m.dot=item.tier+1
+					m.ticks={"fire":2,"venom":4,"bleed":3}[item.effect]
+					m.delay=.38
+					m.source=id
+				"lifesteal": a.hp=minf(R.hp(a),a.hp+item.tier)
+				"arcane": a.mp=minf(R.mp(a),a.mp+item.tier)
+				"holy":
+					if m.kind in ["wraith","skeleton","king","boneking"]: damage*=2
+				"execute":
+					if m.hp<m.max*.3: damage*=2
+				"shock": m.stun=.32
+				"frost": m.slow=3.0
+	if magic and s in [1,3] or not magic and w==1:
+		var left=2
+		for b in mobs:
+			if b!=m and b.hp>0 and flat(m.pos,b.pos)<(4 if s==3 and magic else 2.25) and world.clear(b.pos,m.pos):
+				if magic and s==3:
+					b.stun=1.1
+					event("","","",{"ray":[end,b.pos+Vector3.UP,"thunder"]})
+				hit(id,b,roundi(damage*.63),false)
+				left-=1
+				if left==0: break
+	if magic and s==3: m.stun=1.1
+	var blade_bonus=10 if not magic and w in [0,2] and a.rank[0]>=5 else 0
+	var crit = rng.randi_range(1,100)<=R.crit(a)+blade_bonus
+	if (a.sneak and not m.angry) or a.stealth>0:
+		damage*=3 if a.job==2 else 2
+		if a.rank[7]>=5: a.st=R.stamina(a)
+		grow(id,7,2)
+	a.stealth=0.0
+	var cut=target_limb(a,m) if not magic and w in [0,1,2] else ""
+	hit(id,m,roundi(damage*(1.65 if crit else 1.0)),crit,cut)
+
+func hit(id,m,dmg,crit,limb=""):
+	if m.hp<=0: return
+	if not m.has("lost"): m.lost=[]
+	if limb!="" and not m.boss and m.kind in ["husk","skeleton","plague","flesh","goblin","troll","ogre","crawler"] and limb not in m.lost:
+		if limb=="head" and m.hp<=dmg*1.3:
+			m.lost.append(limb)
+			dmg=maxi(dmg,ceili(m.hp))
+		elif limb!="head" and dmg>=m.max*.15:
+			m.lost.append(limb)
+			m.stun=.47
+	if limb in m.lost: fx("bone" if m.kind=="skeleton" else "sever",m.pos+Vector3.UP*(1.65 if limb=="head" else 1.0),"bone")
+	elif m.hp>dmg: fx("bone" if m.kind in ["skeleton","boneking"] else "blood",m.pos+Vector3.UP*.95)
+	m.hp=maxf(0,m.hp-dmg)
+	m.angry=true
+	m.target=id
+	m.memory=5.0
+	m.hurt=1.0
+	if not m.boss and actors[id].wpn==4 and actors[id].attack>0: m.stun=maxf(m.stun,.43 if actors[id].rank[2]>=5 else .23)
+	event(id,"","hit",{"hit":m.pos,"amount":dmg,"crit":crit})
+	if m.hp>0:
+		if m.boss and not m.rage and m.hp<m.max*.5:
+			m.rage=true
+			event("",mob_name(m)+" is enraged","roar")
+		return
+	m.fall=0.0
+	if actors[id].race==5: actors[id].hp=minf(R.hp(actors[id]),actors[id].hp+5)
+	event("","",m.kind,{"burst":m.pos,"kind":m.kind,"at":m.pos})
+	if m.boss:
+		ward=false
+		sigils.clear()
+		event("","Warden defeated   •   The seal breaks","bell")
+	for pid in actors:
+		var p = actors[pid]
+		p.kills+=1
+		p.gold+= (38 if m.boss else rng.randi_range(2,6))+(3 if p.race==8 else 0)
+		if (m.boss or rng.randf()<.31) and p.items.size()<24:
+			var reward=Catalog.roll(rng,depth+int(m.boss))
+			p.items.append(reward)
+			event(pid,"Found "+Catalog.item(reward).name,"loot")
+		earn(pid,95 if m.boss else 14+depth*2)
+		if p.quest>=0:
+			p.quest+=1
+			if p.quest==3: event(pid,"Bounty complete   •   Speak to Edda","loot")
+		if m.boss:
+			p.talents+=1
+			p.bag[0]+=1
+	if depth==20 and m.boss:
+		transition=true
+		event("","","level",{"finish":"victory"})
+
+func nearby(a,merchant=false):
+	var best = 2.95
+	var selected = -1
+	var front = Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
+	for i in objects.size():
+		var o = objects[i]
+		if o.has("panel") and feature_states[o.panel]>0: continue
+		if o.used or (merchant and o.kind not in ["merchant","pedlar","herbalist"]): continue
+		var line = (o.pos-a.pos).slide(Vector3.UP)
+		var dist = line.length()
+		if dist<best and (merchant or front.dot(line.normalized())>.55 or dist<1.0) and world.clear(a.pos,o.pos):
+			best=dist
+			selected=i
+	return selected
+
+func fallen(a):
+	for id in actors:
+		if actors[id].hp<=0 and flat(a.pos,actors[id].pos)<2.75 and world.clear(a.pos,actors[id].pos):
+			return id
+	return ""
+
+func loot(id,o):
+	var a=actors[id]
+	var msg=""
+	match o.kind:
+		"portal":
+			if ward:
+				event(id,"Defeat %s to break the seal"%R.WARDENS[(depth-1)/4])
+			elif id!=me:
+				event(id,"The host opens the way down")
+			elif online and not app.party_ready(): return
+			elif depth<20:
+				transition=true
+				app.descend.call_deferred()
+			return
+		"stash":
+			event(id,"","",{"page":"vault"})
+			return
+		"rest":
+			R.fill(a)
+			event(id,"Rested at the Copper Bell   •   All vitals restored","bell")
+			return
+		"smith","healer","scholar":
+			event(id,"","",{"page":o.kind})
+			return
+		"merchant","pedlar","herbalist":
+			a.shop=objects.find(o)
+			if a.quest>=3 and o.kind=="merchant":
+				a.gold+=20+depth
+				a.quest=-1
+				earn(id,30)
+				event(id,"Bounty claimed   •   +%d gold"%(20+depth),"loot")
+			event(id,"","",{"page":"shop"})
+			return
+		"echo":
+			event(id,"","bell",{"page":"echo"})
+			return
+		"lore":
+			if not a.notes.has(depth):
+				a.notes.append(depth)
+				earn(id,9)
+			event(id,"","bell",{"page":"note"})
+			return
+		"drop":
+			if a.items.size()>=24:
+				event(id,"Your pack is full")
+				return
+			a.items.append(o.item)
+			msg="Found "+Catalog.item(o.item).name
+		"chest":
+			a.chest=objects.find(o)
+			if not o.has("contents"):
+				var level=mini(20,depth+(4 if o.get("secret",false) else 0))
+				o.coins=rng.randi_range(3,10)+level
+				o.contents=[Catalog.roll(rng,level),Catalog.roll(rng,level),Catalog.roll(rng,level)]
+				if a.opened==0 and depth==1:
+					o.contents[0]=15 if a.wpn!=5 else 0
+					o.contents[1]=18+rng.randi_range(0,9)
+				if o.get("secret",false): o.coins+=15
+			event(id,"","chest",{"page":"chest","chest":a.chest})
+			return
+		"barrel":
+			var gold = rng.randi_range(3,10)+depth
+			a.gold+=gold
+			msg="+%d gold"%gold
+			if a.items.size()<24:
+				var reward=Catalog.roll(rng,depth)
+				a.items.append(reward)
+				event(id,"Found "+Catalog.item(reward).name)
+			var i=rng.randi_range(0,3)
+			a.bag[i]+=1
+			msg+="    "+R.ITEM_NAMES[i]
+		"trap":
+			grow(id,7,2)
+			msg="Trap disarmed   •   +8 XP"
+			earn(id,8)
+		"coin":
+			a.gold+=6+depth
+			msg="+%d gold"%(6+depth)
+		"potion":
+			a.bag[0]+=1
+			msg="Healing draught"
+		"shrine":
+			a.talents+=1
+			R.fill(a)
+			msg="Shrine blessing   •   Vitals restored   •   +1 skill point"
+	o.used=true
+	event(id,msg,"loot")
+
+func take_chest(id,code):
+	var a=actors[id]
+	var idx=int(code/10)
+	var slot=code%10
+	if idx!=a.chest or idx<0 or idx>=objects.size() or (slot>2 and slot!=9): return
+	var o=objects[idx]
+	if o.used or o.kind!="chest" or not o.has("contents") or flat(o.pos,a.pos)>3.2 or not world.clear(a.pos,o.pos):
+		event(id,"Chest unavailable","",{"page":"play"})
+		return
+	var total=o.coins
+	if o.coins>0:
+		a.gold+=o.coins
+		o.coins=0
+		a.opened+=1
+		earn(id,12)
+	var claimed=[]
+	for k in o.contents.size():
+		var key=o.contents[k]
+		if (slot!=9 and slot!=k) or key<0: continue
+		if a.items.size()>=24:
+			event(id,"Your pack is full")
+			break
+		a.items.append(key)
+		var item=Catalog.item(key)
+		if item.kind=="weapon":
+			var w=R.WEAPONS.find(item.base)
+			a.gear[w]=maxi(a.gear[w],1)
+		o.contents[k]=-1
+		claimed.append(item.name)
+	var summary="Took "+claimed[0] if claimed.size()==1 else str(claimed.size())+" items" if claimed.size()>1 else ""
+	if total: summary+=("   •   " if summary!="" else "")+"+%d gold"%total
+	if summary!="": event(id,summary,"loot")
+	o.used=o.contents==[-1,-1,-1]
+	if o.used:
+		a.chest=-1
+		event(id,"","",{"page":"play"})
+
+func consume(id,i):
+	var a=actors[id]
+	if a.bag[i]<=0:
+		event(id,"No "+R.ITEM_NAMES[i].to_lower()+" left")
+		return
+	if i==2 and a.race==4:
+		event(id,"The dead have no appetite")
+		return
+	if (i==1 and a.mp>=R.mp(a)) or (i in [0,2] and a.hp>=R.hp(a)) or (i==3 and a.mapped):
+		event(id,"Already full" if i!=3 else "Already charted")
+		return
+	if a.rank[11]<5 or rng.randf()>.18: a.bag[i]-=1
+	else: event(id,"Alchemy   •   Saved a dose")
+	var factor=1+.05*a.rank[11]+(.35 if a.job==9 else 0.0)
+	match i:
+		0: a.hp=minf(R.hp(a),a.hp+factor*(34+2*a.level))
+		1: a.mp=minf(R.mp(a),a.mp+factor*29)
+		2: a.hp=minf(R.hp(a),a.hp+factor*16)
+		3: a.mapped=true
+	grow(id,11,1)
+	event(id,R.ITEM_NAMES[i]+" used","drink")
+
+func buy(id,i):
+	var a=actors[id]
+	if nearby(a,true)==-1: return
+	var price=trade_price(a,i)
+	if a.gold<price:
+		event(id,"You need more gold")
+		return
+	if i==6 and a.spells.size()==7 or i==5 and a.armor>=12:
+		event(id,"Already mastered")
+		return
+	a.gold-=price
+	match i:
+		4: a.gear[a.wpn]+=1
+		5: a.armor+=1
+		6:
+			for s in [1,2,3,5,6]:
+				if not s in a.spells:
+					a.spells.append(s)
+					a.spell=s
+					break
+		7: a.talents+=1
+		_: a.bag[i]+=1
+	event(id,"Purchased   •   "+R.OFFERS[i],"loot")
+
+func act(id,cmd,i=0):
+	if transition or not actors.has(id): return
+	var a=actors[id]
+	if a.hp<=0 or i<0: return
+	match cmd:
+		"chest": take_chest(id,i)
+		"memory":
+			var chapter=int((depth-1)/4)
+			var pos=nearby(a)
+			if i>1 or pos<0 or objects[pos].kind!="echo" or chapter in a.memories: return
+			if i==1 and a.items.size()>=24:
+				event(id,"Make room in your pack first")
+				return
+			a.memories.append(chapter)
+			var msg="Memory restored   •   +1 to all attributes"
+			if i==0:
+				for k in 5: a.stats[k]+=1
+				R.fill(a)
+			else:
+				var key=mini(4,chapter+1)*Catalog.PER_TIER+rng.randi_range(50,59)
+				a.items.append(key)
+				msg="Memory restored   •   "+Catalog.item(key).name
+			event(id,msg,"secret",{"page":"play"})
+		"Offhand":
+			a.light=not a.light
+			event(id,"Light raised" if a.light else ("Shield ready" if "shield" in a.worn else "Light concealed"),"guard")
+		"Attack","Cast": strike(id,cmd=="Cast")
+		"Use":
+			var ally=fallen(a)
+			if ally!="":
+				actors[ally].hp=R.hp(actors[ally])*.4
+				event("",a.tag+" revived "+actors[ally].tag,"level")
+				return
+			var target=interaction(a)
+			if target>=0: loot(id,objects[target])
+			elif target< -1: use_feature(id,-target-2)
+		"Next spell": a.spell=a.spells[(a.spells.find(a.spell)+1)%a.spells.size()]
+		"Quick heal": consume(id,0)
+		"Quick mana": consume(id,1)
+		"item":
+			if i<4: consume(id,i)
+		"stat":
+			if i<5 and a.points>0:
+				a.points-=1
+				a.stats[i]+=1
+				if i==2: a.hp+=6
+				if i==3: a.mp+=5
+		"skill":
+			if i<12 and a.talents>0 and a.rank[i]<20:
+				a.talents-=1
+				a.rank[i]+=1
+		"equip":
+			if i<6 and a.gear[i]>0:
+				if i!=a.wpn: a.worn.erase("weapon")
+				a.wpn=i
+				for key in a.items:
+					var item=Catalog.item(key)
+					if item.kind=="weapon" and item.base==R.WEAPONS[i] and (not a.worn.has("weapon") or item.power>Catalog.item(a.worn.weapon).power):
+						a.worn.weapon=key
+		"service":
+			if town: service(id)
+		"deposit","take":
+			var k=nearby(a)
+			if town and k>=0 and objects[k].kind=="stash":
+				if cmd=="deposit" and i<a.items.size() and a.stash.size()<24:
+					if a.items[i] in a.worn.values():
+						event(id,"Unequip this first")
+					else: a.stash.append(a.items.pop_at(i))
+				elif cmd=="take" and i<a.stash.size() and a.items.size()<24:
+					a.items.append(a.stash.pop_at(i))
+		"expend":
+			if i<a.items.size() and R.slot_for(Catalog.item(a.items[i]))=="light":
+				if a.worn.get("light",-1)==a.items[i]: a.worn.erase("light")
+				use_loot(id,i,"expend")
+		"activate","sell","drop":
+			if i<a.items.size(): use_loot(id,i,cmd)
+		"spell":
+			if i in a.spells: a.spell=i
+		"buy":
+			if i<8: buy(id,i)
+		"Signal": event("",a.tag+"   •   Rally on me!","bell",{"ping":a.pos})
+
+
+func use_loot(id,i,cmd):
+	var a=actors[id]
+	var key=a.items[i]
+	var item=Catalog.item(key)
+	var equipped=key in a.worn.values()
+	if cmd not in ["activate","expend"]:
+		if equipped:
+			event(id,"Unequip this item first")
+			return
+		if cmd=="sell":
+			if nearby(a,true)<0:
+				event(id,"Move closer to a trader")
+				return
+			a.gold+=maxi(1,item.price/2)
+		else:
+			if objects.size()>=80: return
+			prop("drop",a.pos)
+			objects[-1].item=key
+			add_prop(objects[-1])
+		a.items.remove_at(i)
+		return
+	var slot=R.slot_for(item)
+	if slot!="" and cmd!="expend":
+		if slot in a.worn:
+			modify(a,Catalog.item(a.worn[slot]),-1)
+			a.worn.erase(slot)
+		if not equipped:
+			a.worn[slot]=key
+			if slot=="light": a.light=true
+			modify(a,item,1)
+		a.hp=minf(a.hp,R.hp(a))
+		a.mp=minf(a.mp,R.mp(a))
+		event(id,("Removed " if equipped else "Equipped ")+item.name,"loot")
+		return
+	if item.kind=="food" and a.race==4:
+		event(id,"The dead have no appetite")
+		return
+	var n=roundi(item.power*(1.35 if a.job==9 and item.kind=="potion" else 1.0))
+	match item.effect:
+		"health": a.hp=minf(R.hp(a),a.hp+n)
+		"mana": a.mp=minf(R.mp(a),a.mp+n)
+		"stamina": a.st=minf(R.stamina(a),a.st+n)
+		"restore":
+			a.hp=minf(R.hp(a),a.hp+n)
+			a.mp=minf(R.mp(a),a.mp+n)
+			a.st=minf(R.stamina(a),a.st+n)
+		"stealth": a.stealth=float(n)
+		"speed": a.haste=float(n)
+		"gold": a.gold+=n
+		"xp": earn(id,n)
+		"skill": a.talents+=n
+		"map": a.mapped=true
+		"temper": a.gear[a.wpn]+=n
+		"heal":
+			fx("heal",a.pos+Vector3.UP*.67,"heal")
+			for ally in actors.values():
+				if ally.hp>0: ally.hp=minf(R.hp(ally),ally.hp+n)
+		"fire":
+			fx("fire",a.pos+Vector3.UP*.53,"ignite")
+			for m in mobs:
+				if m.hp>0 and flat(m.pos,a.pos)<6 and world.clear(a.pos,m.pos): hit(id,m,n,false)
+	if item.kind!="tool": grow(id,11,1)
+	a.items.remove_at(i)
+	event(id,item.name+" used","drink")
+
+func modify(a,item,signum):
+	match item.kind:
+		"weapon":
+			if signum>0:
+				a.wpn=R.WEAPONS.find(item.base)
+				a.gear[a.wpn]=maxi(1,a.gear[a.wpn])
+		"armor":
+			a.ward+=signum*item.power
+			a.stats[Catalog.TRAITS.find(item.effect)]+=signum*item.tier
+		"relic": a.stats[Catalog.TRAITS.find(item.effect)]+=signum*item.power
+
+func add_prop(_o):
+	pass
+
+func service(id):
+	var a=actors[id]
+	var i=nearby(a)
+	if i<0: return
+	match objects[i].kind:
+		"smith":
+			if a.gold<18: event(id,"You need more gold")
+			elif a.trade==depth: event(id,"Harl needs another chapter to cool the forge")
+			else:
+				a.trade=depth
+				a.gold-=18
+				a.gear[a.wpn]+=2
+				event(id,"Tempered in silver   •   Weapon +2","guard")
+		"healer":
+			if a.gold<15: event(id,"You need more gold")
+			else:
+				a.gold-=15
+				a.bag[0]+=3
+				event(id,"Received three draughts","drink")
+		"scholar":
+			var fresh=a.notes.size()-a.pages
+			if fresh<=0: event(id,"Bring Orin more field notes")
+			else:
+				a.pages=a.notes.size()
+				earn(id,fresh*12)
+				event(id,"Recorded %d field notes   •   +%d XP"%[fresh,fresh*12],"bell")
+
+func ritual(m,a):
+	var goal=a.pos
+	var targets=[goal]
+	var radius=1.65
+	match m.kind:
+		"boneking":
+			m.stun=1.0
+			targets.append(m.pos)
+		"bogqueen":
+			m.hp=minf(m.max,m.hp+7)
+			radius=2.35
+		"foreman":
+			var dir=m.pos.direction_to(goal)
+			for i in [-1,1]: targets.append(goal+dir*2.6*i)
+		"minotaur":
+			m.slow=1.15
+			for i in [-1,1]: targets.append(goal+Vector3(2.5*i,0,0))
+		"king":
+			for other in actors.values():
+				if other!=a and other.hp>0: targets.append(other.pos)
+			for i in 5: targets.append(goal+Vector3.FORWARD.rotated(Vector3.UP,TAU*i/5.0)*3.8)
+	for pos in targets:
+		if world.cells.has(world.cell(pos)):
+			pos.y=world.floor_y(pos)
+			sigils.append({"pos":pos,"time":1.35,"radius":radius,"chill":m.kind=="bogqueen"})
+	event("","Move out of the blood seals","trap")
+
+
+
+const INTERACT={"door":"Open door","sconce":"Pull iron torch","stone":"Press loose stone","book":"Tug the red volume","wall":"Examine cracked wall"}
+
+func trade_price(a,i):
+	var k=nearby(a,true)
+	if k>=0 and ((objects[k].kind=="herbalist" and i<4) or (objects[k].kind=="pedlar" and i>=4)):
+		return maxi(1,roundi(R.PRICES[i]*.72))
+	return R.PRICES[i]
+
+func interaction(a):
+	var obj=nearby(a)
+	var distance=flat(objects[obj].pos,a.pos) if obj>=0 else 2.62
+	var front=Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
+	for i in world.features.size():
+		var f=world.features[i]
+		if feature_states[i]<=0 or f.kind not in INTERACT: continue
+		var d=(f.pos-a.pos).slide(Vector3.UP)
+		if d.length()>=distance or (front.dot(d.normalized())<.71 and d.length()>.66): continue
+		if world.clear(a.pos,f.pos,i):
+			distance=d.length()
+			obj=-i-2
+	return obj
+
+func prompt(a):
+	if fallen(a)!="": return R.OBJECTS.revive
+	var k=interaction(a)
+	if k< -1: return INTERACT[world.features[-k-2].kind]
+	if k<0: return ""
+	var o=objects[k]
+	if o.kind=="portal":
+		if town: return "Leave Lowtown"
+		if ward: return "Sealed by "+R.WARDENS[(depth-1)/4]
+		if not online: return "Enter Lowtown" if depth%4==0 else "Descend to floor "+str(depth+1)
+	if o.kind=="drop": return "Take "+Catalog.item(o.item).name
+	if o.kind=="chest" and o.has("contents"): return "Search chest"
+	return R.OBJECTS.get(o.kind,o.kind.capitalize())
+
+func use_feature(id,i):
+	var f=world.features[i]
+	if f.kind=="wall":
+		event(id,"The mortar is brittle. Strike the cracked stones.","stone")
+		return
+	feature_states[i]=0
+	world.update_features(feature_states,0)
+	if f.kind=="door": event("","","door",{"at":f.pos})
+	else: discovery(id)
+
+func discovery(id):
+	earn(id,18)
+	grow(id,7,2)
+	event("","A hidden way opens   •   "+actors[id].tag+" found a reliquary","secret")
+
+func fx(kind,point,sound=""):
+	event("","",sound,{"fx":kind,"at":point})
+
+func field_at(id,pos,kind,power):
+	if not world.cells.has(world.cell(pos)): return
+	pos.y=world.floor_y(pos)
+	var water=world.water_depth(pos)>.1
+	var radius=1.83
+	if water:
+		pos.y+=world.water_depth(pos)
+		if kind=="fire":
+			fx("steam",pos,"splash")
+			return
+		radius=3.8
+	if kind=="shock" and not water: return
+	for i in range(hazards.size()-1,-1,-1):
+		var old=hazards[i]
+		if flat(old.pos,pos)<1.45:
+			hazards.remove_at(i)
+			if (old.kind=="ice" and kind=="fire") or (kind=="ice" and old.kind=="fire"):
+				fx("steam",pos,"splash")
+				return
+	var duration={"ice":7.0,"shock":1.25,"fire":4.8}[kind]
+	if kind=="fire" and actors.has(id) and actors[id].job==9: duration*=1.65
+	if hazards.size()>=16: hazards.pop_front()
+	hazards.append({"kind":kind,"pos":pos,"id":id,"life":duration,"radius":radius,"power":power,"tick":0.0})
+	fx({"ice":"frost","fire":"fire","shock":"thunder"}[kind],pos+Vector3.UP*.19,{"ice":"ice","fire":"ignite","shock":"thunder"}[kind])
+
+func process_traps(dt):
+	var lava_tick=floori((trap_clock-dt)*1.55)!=floori(trap_clock*1.55)
+	if lava_tick:
+		for id in actors:
+			var a=actors[id]
+			if world.surface(a.pos)=="lava" and a.pos.y-world.floor_y(a.pos)<.26: hurt(id,4 if a.race==9 else 13,"ignite")
+	for o in objects:
+		if o.kind!="trap" or o.used: continue
+		var cycle=fposmod(trap_clock+o.get("phase",0.0),3.2)
+		var amt=clampf((cycle-1.5)/.12,0,1)*clampf((2.51-cycle)/.54,0,1)
+		o.rise=amt if cycle>=1.5 else .12*smoothstep(1.0,1.5,cycle)
+		if cycle<1.58 or cycle>=1.58+dt: continue
+		var near=false
+		for id in actors:
+			var a=actors[id]
+			var distance=flat(o.pos,a.pos)
+			if distance<10: near=true
+			if distance<.81 and a.pos.y-o.pos.y<.49: hurt(id,11+depth,"trap")
+		if near: fx("metal",o.pos+Vector3.UP*.19,"spikes")
+		for m in mobs:
+			if m.hp>0 and flat(m.pos,o.pos)<.89: hit(me,m,10+depth,false)
+	for i in range(hazards.size()-1,-1,-1):
+		var field=hazards[i]
+		field.life-=dt
+		field.tick-=dt
+		if field.life<=0:
+			hazards.remove_at(i)
+			continue
+		if field.tick>0: continue
+		field.tick=.38 if field.kind!="ice" else .15
+		if field.kind!="ice":
+			for id in actors:
+				if field.id!="" and (field.id==id or not friendly): continue
+				var a=actors[id]
+				if flat(a.pos,field.pos)<field.radius and world.clear(a.pos,field.pos):
+					hurt(id,field.power*(.3 if a.race==9 and field.kind=="fire" else 1.0))
+		if not actors.has(field.id): continue
+		for m in mobs:
+			if m.hp<=0 or flat(m.pos,field.pos)>field.radius or not world.clear(m.pos,field.pos): continue
+			if field.kind=="ice":
+				m.slow=maxf(m.slow,1.4)
+				if not m.boss and m.moving and trap_clock>m.get("slipped",-1.0):
+					m.stun=.55
+					m.slipped=trap_clock+1.6
+					m.push=m.pos.direction_to(m.goal).slide(Vector3.UP)*4.7
+					fx("frost",m.pos+Vector3.UP*.14,"ice")
+			else:
+				if field.kind=="shock": m.stun=.54
+				hit(field.id,m,roundi(field.power),false)
+
+# Pick the first solid hit along the aim line. A short melee cone helps with
+# moving targets; ranged attacks take elevation and the crosshair into account.
+func aim(a,reach):
+	var eye=a.pos+Vector3.UP*(1.08 if a.sneak else 1.45)
+	var forward=Vector3.FORWARD.rotated(Vector3.UP,a.yaw)
+	var slope=tan(a.pitch)
+	var wall=reach
+	var step=.15
+	while step<=reach:
+		var at=eye+forward*step+Vector3.UP*(step*slope)
+		if at.y<=world.floor_y(at)+.02 or not world.cells.has(world.cell(at)):
+			wall=step-.12
+			break
+		step+=.24
+	var hit_data={"kind":"wall" if wall<reach else "air","dist":wall,"point":eye+forward*wall+Vector3.UP*(wall*slope)}
+	for i in world.features.size():
+		if feature_states[i]<=0: continue
+		var f=world.features[i]
+		var diff=(f.pos-eye).slide(Vector3.UP)
+		var along=diff.dot(forward)
+		if along<0 or along>hit_data.dist+.28: continue
+		var radius=.36 if f.kind in ["torch","sconce"] else f.size.x*.49
+		if (diff-forward*along).length()>radius: continue
+		var rise=eye.y+slope*along-f.base.y
+		if f.kind=="torch" and absf(rise-1.62)>.55: continue
+		if f.kind!="torch" and rise>f.size.y+.63: continue
+		if not world.clear(a.pos,f.pos,i): continue
+		hit_data={"kind":"feature","key":i,"point":f.pos if f.kind in ["torch","sconce"] else f.pos+Vector3.UP*clampf(rise,.12,f.size.y),"dist":along}
+	for i in objects.size():
+		var o=objects[i]
+		if o.used or (o.kind not in R.VILLAGERS and o.kind!="barrel"): continue
+		aim_body(a,forward,eye,hit_data,o.pos,"object",i)
+	if friendly:
+		for id in actors:
+			var other=actors[id]
+			if other!=a and other.hp>0: aim_body(a,forward,eye,hit_data,other.pos,"friend",id)
+	return hit_data
+
+func aim_body(a,forward,eye,data,pos,kind,key):
+	var diff=(pos-eye).slide(Vector3.UP)
+	var d=diff.dot(forward)
+	if d<=0 or d>data.dist or (diff-forward*d).length()>.46: return
+	var height=eye.y+tan(a.pitch)*d-pos.y
+	if height<0 or height>2.14 or not world.clear(a.pos,pos): return
+	data.kind=kind
+	data.key=key
+	data.point=pos+Vector3.UP*height
+	data.dist=d
+
+func impact(id,data,damage,bow):
+	var point=data.point
+	match data.kind:
+		"wall": fx("stone",point,"stone")
+		"friend":
+			hurt(data.key,damage*.55,"hurt",actors[id].pos)
+			fx("blood",point)
+		"object":
+			var o=objects[data.key]
+			if o.kind=="barrel":
+				loot(id,o)
+				fx("wood",point,"wood")
+				return
+			o.hp=maxi(0,o.get("hp",42+depth*4)-damage)
+			o.used=o.hp<=0
+			fx("blood",point,"blood")
+			event(id,"","",{"hit":o.pos,"amount":damage,"crit":false})
+			if o.used:
+				event("","A villager has fallen. Their shop is lost.","bell")
+				if objects.size()<80:
+					prop("coin",o.pos)
+					add_prop(objects[-1])
+		"feature":
+			var i=data.key
+			var f=world.features[i]
+			if f.kind in ["torch","sconce"] and bow:
+				if f.kind=="torch": feature_states[i]=0
+				var at=f.pos+Vector3(sin(f.yaw),0,cos(f.yaw))*.63
+				field_at(id,at,"fire",5+depth)
+				fx("fire",point,"ignite")
+			elif f.kind in ["door","book","sconce","stone","torch"]:
+				fx("metal" if f.kind!="stone" else "stone",point,"metal")
+			else:
+				var material={"armor_stand":"metal","wall":"stone","urn":"shatter"}.get(f.kind,"wood")
+				feature_states[i]=maxi(0,feature_states[i]-damage)
+				fx(material,point,material)
+				if feature_states[i]==0:
+					world.update_features(feature_states,0.0)
+					if f.kind=="wall": discovery(id)
+					elif objects.size()<80 and (f.kind=="urn" or rng.randf()<.18):
+						prop("drop",f.base)
+						objects[-1].item=Catalog.roll(rng,depth)
+						add_prop(objects[-1])
+
+func target_limb(a,m):
+	var d=(m.pos-a.pos).slide(Vector3.UP)
+	var side=Vector3.RIGHT.rotated(Vector3.UP,a.yaw).dot(d)
+	var height=a.pos.y+(1.08 if a.sneak else 1.45)+tan(a.pitch)*d.length()-m.pos.y
+	if height>=1.54: return "head"
+	if height<.81: return "left_leg" if side<0 else "right_leg"
+	if absf(side)>.11: return "left_arm" if side<0 else "right_arm"
+	return ""

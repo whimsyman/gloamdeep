@@ -1,0 +1,13 @@
+.godot/
+build/
+*.tmp
+*.log
+*.gd3
+*.key
+.env
+.env.*
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+desktop.ini

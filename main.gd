@@ -1,0 +1,424 @@
+extends Node
+
+const R=preload("res://game/rules.gd")
+const Run=preload("res://game/run.gd")
+var save_path: String:
+	get: return pref.folder+"expedition.gd3"
+var pref=preload("res://game/settings.gd").new()
+var room=preload("res://net/room.gd").new()
+var progress=preload("res://net/party_save.gd").new()
+var _hello={}
+var _save_error=false
+var models=preload("res://models/models.gd").new()
+var loot=preload("res://models/loot.gd").new()
+var audio=preload("res://game/audio.gd").new()
+var menu=preload("res://ui/menu.gd").new()
+var hud=preload("res://ui/hud.gd").new()
+var effect=ColorRect.new()
+var run
+var party={}
+var screen="title"
+var mode="solo"
+var seed_text=""
+var seed_value=0
+var loops=0
+var best=0
+var error_message=""
+var saved=false
+var pause_on_blur=true
+var handshake=0.0
+var background_online=false
+
+func _ready():
+	add_child(pref)
+	progress.folder=pref.folder
+	add_child(room)
+	audio.pref=pref
+	add_child(audio)
+	var layer=CanvasLayer.new()
+	add_child(layer)
+	effect.size=Vector2(1280,720)
+	effect.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	effect.material=ShaderMaterial.new()
+	effect.material.shader=preload("res://ui/horror.gdshader")
+	layer.add_child(effect)
+	for target in [menu,hud]:
+		target.app=self
+		target.p=pref
+		target.size=Vector2(1280,720)
+		target.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		layer.add_child(target)
+	hud.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+	room.opened.connect(on_opened)
+	room.joined.connect(on_joined)
+	room.lost_peer.connect(on_lost)
+	room.received.connect(on_packet)
+	room.failed.connect(on_error)
+	if not pref.testing:
+		var history=ConfigFile.new()
+		history.load(pref.folder+"history.cfg")
+		best=history.get_value("story","best",0)
+		loops=history.get_value("story","loops",0)
+		saved=FileAccess.file_exists(save_path)
+	get_tree().auto_accept_quit=false
+	audio.score(false)
+	show_page("title")
+
+func _notification(what):
+	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): quit()
+	if what==NOTIFICATION_APPLICATION_FOCUS_IN and background_online:
+		restore_display()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and run:
+		if run.online:
+			save_party()
+			run.sprint_on=false
+			# Avoid waiting on a hidden window's swap chain while relaying
+			# actions. Physics and the room operate at their normal cadence.
+			background_online=true
+			Engine.max_fps=60
+			if DisplayServer.get_name()!="headless":
+				DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		if screen=="play" and pause_on_blur and not pref.testing: show_page("pause")
+
+func restore_display():
+	background_online=false
+	pref.apply()
+
+func _process(dt):
+	if screen=="lobby" and not room.is_host and not party.has(room.host_id):
+		handshake-=dt
+		if handshake<=0:
+			handshake=1.6
+			room.send(_hello)
+	effect.visible=run!=null and pref.o.ps2
+	if effect.visible:
+		effect.material.set_shader_parameter("distortion",pref.o.distortion)
+		effect.material.set_shader_parameter("grain",pref.o.grain)
+
+func show_page(page):
+	if screen=="settings": pref.save()
+	if page=="title":
+		if background_online: restore_display()
+		if run and run.online and screen not in ["victory","fallen","error"]: save_party()
+		room.leave()
+		progress.clear_session()
+		_hello.clear()
+		party.clear()
+		hud.messages.clear()
+		hud.hits.clear()
+		if run:
+			remove_child(run)
+			run.queue_free()
+			run=null
+			audio.score(false)
+	if page=="codex": menu.story_index=0
+	screen=page
+	menu.wait_key=""
+	Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if page=="play" else Input.MOUSE_MODE_VISIBLE
+	refresh()
+
+func refresh():
+	menu.render()
+
+func back():
+	match screen:
+		"play": show_page("pause")
+		"title": pass
+		"settings": show_page("pause" if run else "title")
+		"connecting","lobby":
+			room.leave()
+			party.clear()
+			show_page("online")
+		"create": show_page("title" if mode=="solo" else "online")
+		"abandon": show_page("pause")
+		"overwrite": show_page("create")
+		"codex","online","victory","fallen","error": show_page("title")
+		_: show_page("play" if run else "title")
+
+func _input(e):
+	if not is_inside_tree(): return
+	if screen=="play" and e is InputEventMouseMotion:
+		run.look(e.screen_relative if e.screen_relative!=Vector2.ZERO else e.relative)
+		return
+	if not (e is InputEventKey or e is InputEventMouseButton) or not e.is_pressed() or e.is_echo(): return
+	var code=pref.event_code(e)
+	if menu.wait_key!="":
+		get_viewport().set_input_as_handled()
+		if code!=KEY_ESCAPE:
+			if code in [0,-4,-5,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6] or code< -7:
+				hud.tell("Choose a key other than the weapon shortcuts")
+				return
+			pref.rebind(menu.wait_key,code)
+		menu.wait_key=""
+		refresh()
+		return
+	if code==KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		back()
+		return
+	if screen=="play":
+		get_viewport().set_input_as_handled()
+		if code>=KEY_1 and code<=KEY_6:
+			run.action("equip",code-KEY_1)
+		elif code==-4 or code==-5:
+			for i in range(1,7):
+				var j=posmod(run.h.wpn+i*(1 if code==-5 else -1),6)
+				if run.h.gear[j]>0:
+					run.action("equip",j)
+					break
+		elif pref.keys.has(pref.keys.find_key(code)):
+			run.press(pref.keys.find_key(code))
+	elif screen in ["hero","journal","map","pack","relics","outfit","skills","shop","vault","chest"]:
+		var cmd=pref.keys.find_key(code)
+		if cmd in ["Hero","Journal","Map","Pack","Skills","Loadout","Outfit"]:
+			get_viewport().set_input_as_handled()
+			var target="relics" if cmd=="Loadout" else cmd.to_lower()
+			show_page("play" if target==screen else target)
+	elif screen in ["note","chapter","warden"] and code in [KEY_SPACE,KEY_ENTER]:
+		get_viewport().set_input_as_handled()
+		back()
+	elif screen=="title" and code in [KEY_DOWN,KEY_UP,KEY_ENTER]:
+		get_viewport().set_input_as_handled()
+		var idx=menu.highlighted
+		if code==KEY_ENTER: menu.title_buttons[idx].get_parent().pressed.emit()
+		else:
+			idx=posmod(idx+(1 if code==KEY_DOWN else -1),menu.title_buttons.size())
+			menu.title_buttons[idx].get_parent().grab_focus()
+
+func new_game(multiplayer_game):
+	mode="host" if multiplayer_game else "solo"
+	seed_text=""
+	show_page("create")
+
+func join_game():
+	mode="join"
+	show_page("create")
+
+func host_summary(): return progress.summary(true)
+func guest_summary(): return progress.summary(false)
+func can_host_save(): return not host_summary().is_empty()
+
+func resume_party():
+	if not progress.identify() or not progress.restore_host():
+		on_error("The hosted expedition could not be restored on this profile.")
+		return
+	mode="host"
+	party.clear()
+	show_page("connecting")
+	room.host()
+
+func save_party():
+	if not run or not run.online or run.transition or progress.campaign.is_empty():
+		return false
+	var ok=progress.write(run)
+	if not ok and not _save_error:
+		hud.tell("Co-op save failed. Check free space and folder permissions.")
+	_save_error=not ok
+	return ok
+
+func party_ready():
+	if not run or not run.online: return true
+	var missing=PackedStringArray()
+	for a in run.actors.values():
+		if a.hp<=0: missing.append(a.tag+" (revive)")
+		elif run.flat(a.pos,run.world.exit)>3.5 or not run.world.clear(a.pos,run.world.exit):
+			missing.append(a.tag)
+	if missing.is_empty(): return true
+	run.event("","Gather at the portal   •   "+", ".join(missing),"bell",{"ping":run.world.exit})
+	return false
+
+func confirm_hero():
+	pref.o.name=pref.o.name.strip_edges().left(16)
+	if pref.o.name.is_empty(): pref.o.name="Wren"
+	seed_value=0
+	if not seed_text.strip_edges().is_empty():
+		seed_value=seed_text.to_int() if seed_text.is_valid_int() else seed_text.hash()
+	pref.save()
+	if mode=="solo":
+		if saved: show_page("overwrite")
+		else: launch()
+		return
+	if not progress.identify():
+		on_error("Unable to open your local co-op profile. Check your save folder.")
+		return
+	progress.clear_session()
+	show_page("connecting")
+	party.clear()
+	if mode=="host":
+		progress.new_campaign()
+		room.host()
+	else: room.join_code(menu.code)
+
+func my_config():
+	return {"name":pref.o.name,"job":pref.o.job,"race":pref.o.race,
+		"face":pref.o.get("face",0),"palette":pref.o.get("palette",0)}
+
+func on_opened(_code):
+	progress.profiles[room.my_id]=progress.leader_id()
+	party[room.my_id]=progress.config(progress.leader_id(),{} if not progress.pending.is_empty() else my_config())
+	show_page("lobby")
+
+func on_joined():
+	handshake=1.6
+	party[room.my_id]=my_config()
+	_hello=progress.invitation(my_config(),room.host_id,room.my_id)
+	room.send(_hello)
+	show_page("lobby")
+
+func on_lost(id):
+	party.erase(id)
+	progress.park_guest(id,run)
+	if run:
+		if run.actors.has(id): hud.tell(run.actors[id].tag+" left")
+		run.actors.erase(id)
+		run.forget_peer(id)
+		save_party()
+	elif screen=="lobby":
+		room.send({"type":"roster","party":party})
+		refresh()
+
+func on_packet(id,data):
+	if room.is_host and data.get("type")=="ready":
+		var hero=data.get("hero")
+		if not hero is Dictionary: return
+		if not hero.get("name","") is String: return
+		for field in ["job","race","face","palette"]:
+			if not hero.get(field,0) is int: return
+		if party.has(id):
+			if not run: room.send({"type":"roster","party":party},id)
+			return
+		var profile=progress.verify(data,room.my_id,id)
+		if profile.is_empty() or profile in progress.profiles.values():
+			room.send({"type":"denied","reason":"Profile already connected or invalid. Use a separate local profile."},id)
+			return
+		progress.profiles[id]=profile
+		var cfg={"name":str(hero.get("name","Wren")).strip_edges().left(16),
+			"job":clampi(int(hero.get("job",0)),0,R.JOBS.size()-1),
+			"race":clampi(int(hero.get("race",0)),0,R.RACES.size()-1),
+			"face":clampi(int(hero.get("face",0)),0,4),"palette":clampi(int(hero.get("palette",0)),0,5)}
+		cfg=progress.config(profile,cfg)
+		party[id]=cfg
+		if run:
+			if not run.actors.has(id):
+				run.actors[id]=progress.revive(id,cfg,run.pack())
+				hud.tell(cfg.name+" joined")
+				room.send(run.pack())
+				save_party()
+		else:
+			room.send({"type":"roster","party":party})
+			refresh()
+	elif run: run.network(id,data)
+	elif screen=="lobby" and id==room.host_id:
+		if data.get("type")=="roster":
+			party=data.party
+			refresh()
+		elif data.get("type")=="denied":
+			room.leave()
+			on_error(data.reason)
+		elif data.get("type")=="state" and data.actors.has(room.my_id):
+			data.seen=progress.guest_map(data)
+			launch(data)
+
+func on_error(reason):
+	if screen in ["fallen","victory"]: return
+	if run and run.online: save_party()
+	error_message=reason
+	show_page("error")
+
+func launch(snapshot={}):
+	if room.is_host and not progress.pending.is_empty():
+		snapshot=progress.resume_snapshot(party)
+	menu.selection=0
+	menu.note=0
+	run=Run.new()
+	run.friendly=pref.o.get("friendly",false)
+	add_child(run)
+	run.start(self,snapshot)
+	if run.online:
+		save_party()
+		if run.host: room.send(run.pack())
+
+func descend():
+	if not run or run.depth>=20: return
+	if run.online and not party_ready():
+		run.transition=false
+		return
+	if run.depth%4==0 and not run.town:
+		run.town=true
+	else:
+		run.town=false
+		run.depth+=1
+	run.build_floor(true)
+	if run.online:
+		save_party()
+		room.send(run.pack())
+	else:
+		save_run()
+		if pref.o.stories and not run.town:
+			if run.depth%4==1: show_page("chapter")
+			elif run.depth%4==0: show_page("warden")
+
+func finish(result):
+	if not run: return
+	if not run.online and not pref.testing:
+		if result=="fallen": loops+=1
+		else: loops=0
+		save_history()
+		if FileAccess.file_exists(save_path): DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
+		saved=false
+	show_page(result)
+	if run.online:
+		progress.finish(run.host)
+		room.leave()
+
+func exit_run():
+	if run.online: show_page("abandon")
+	else:
+		if save_run() or pref.testing: show_page("title")
+
+func really_leave():
+	if screen=="overwrite": launch()
+	else: show_page("title")
+
+func quit():
+	if run and not run.online and not run.transition: save_run()
+	if run and run.online: save_party()
+	pref.save()
+	room.leave()
+	get_tree().quit()
+
+func can_continue(): return saved
+
+func save_history():
+	if pref.testing: return
+	var c=ConfigFile.new()
+	c.set_value("story","best",best)
+	c.set_value("story","loops",loops)
+	c.save(pref.folder+"history.cfg")
+
+func save_run():
+	if not run or run.online or pref.testing or run.transition or run.h.hp<=0: return false
+	var data=run.pack()
+	data.seen=run.seen
+	var f=FileAccess.open(save_path+".tmp",FileAccess.WRITE)
+	if f:
+		f.store_var(data)
+		f.flush()
+		var ok=f.get_error()==OK
+		f.close()
+		if ok and DirAccess.rename_absolute(ProjectSettings.globalize_path(save_path+".tmp"),ProjectSettings.globalize_path(save_path))==OK:
+			saved=true
+			best=maxi(best,run.depth)
+			save_history()
+			return true
+	hud.tell("Could not write save file")
+	return false
+
+func resume_save():
+	var file=FileAccess.open(save_path,FileAccess.READ)
+	var data=file.get_var(false) if file else null
+	if not data is Dictionary or data.get("version")!=3 or not data.get("actors",{}).has("solo"):
+		on_error("This save could not be read. Start a new expedition to replace it.")
+		return
+	mode="solo"
+	launch(data)
