@@ -5,10 +5,17 @@ const Room = preload("res://net/room.gd")
 const Glyphs = preload("res://ui/glyphs.gd")
 const Rules = preload("res://game/rules.gd")
 const Catalog = preload("res://game/catalog.gd")
-const Sim = preload("res://game/simulation.gd")
+const Sim = preload("res://game/replication.gd")
+const Checkpoint = preload("res://net/checkpoint.gd")
 const Dungeon = preload("res://world/dungeon.gd")
 
 func _initialize() -> void:
+	if not OS.has_feature("editor") or "--verify" not in OS.get_cmdline_user_args() or DisplayServer.get_name()!="headless" or AudioServer.get_driver_name()!="Dummy":
+		quit(2)
+		return
+	call_deferred("_run")
+
+func _run() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 72311
 	var sim = Sim.new()
@@ -31,6 +38,13 @@ func _initialize() -> void:
 		hero.mp = 0
 		hero.st = 0
 		sim.actors = {"solo":hero}
+		if d.effect in ["coat_venom","coat_frost"]:
+			hero.wpn=5
+			hero.worn.weapon=15
+			hero.items.append(15)
+			sim.use_loot("solo",0,"activate")
+			assert(hero.coat_n==d.power and hero.coat_t>0 and hero.items==[15])
+			continue
 		var before = hero.stats.duplicate()
 		sim.use_loot("solo",0,"activate")
 		if Rules.slot_for(d)!="":
@@ -48,7 +62,7 @@ func _initialize() -> void:
 	for i in 4:
 		var hero = Rules.create({"name":"Test","race":i,"job":i})
 		hero.items = range(24)
-		hero.notes = range(20)
+		hero.notes = range(1,21)
 		var id := "%016x" % rng.randi()
 		sim.actors[id] = hero
 	for d in range(1,21):
@@ -57,6 +71,20 @@ func _initialize() -> void:
 			sim.depth = d
 			sim.world.generate(s + 55,d)
 			sim.pop()
+			var peer=sim.actors.keys()[0]
+			for actor in sim.actors.values():
+				actor.coat="venom"
+				actor.coat_n=6
+				actor.coat_t=90.0
+				actor.hose_t=1.0
+				actor.hose_pt=sim.world.spawn
+			for j in 16:
+				var kind=["ice","fire","icewall","shock"][j%4]
+				sim.hazards.append({"kind":kind,"pos":sim.world.rooms[j%sim.world.rooms.size()],"id":peer,"life":2.3,"radius":1.32,"power":4,"tick":.12})
+			for j in sim.world.features.size():
+				var f=sim.world.features[j]
+				if f.kind in sim.WOOD and f.hp>0: sim.ignite_wood(peer,j)
+				if sim.burning_feats.size()>=12: break
 			for m in sim.mobs:
 				m.target = sim.actors.keys()[0]
 				m.source = m.target
@@ -74,10 +102,18 @@ func _initialize() -> void:
 				chest.contents=actor.items.duplicate()
 				chest.coins=actor.gold
 				chest.supplies=actor.bag.duplicate()
-			var raw = var_to_bytes({"actors":sim.actors,"mobs":sim.mobs,"objects":sim.objects,"features":sim.world.features.map(func(f):return f.hp),"hazards":sim.hazards, "sigils":sim.sigils})
+			var snapshot=sim.pack()
+			snapshot.campaign="qa"
+			snapshot.events={}
+			for id in sim.actors:
+				snapshot.events[id]=[]
+				for j in 24:
+					snapshot.events[id].append([j+1,"","hit",{"hit":sim.mobs[j%sim.mobs.size()].pos,"amount":j*7,"crit":false}])
+			assert(Checkpoint.valid_state(snapshot,peer))
+			var raw = var_to_bytes(snapshot)
 			largest = maxi(largest,raw.size())
 			hottest = maxi(hottest,raw.compress(FileAccess.COMPRESSION_DEFLATE).size())
-	print("Largest packet ", largest, ", largest compressed ",hottest)
+	print("Validated 100 populated four-player snapshots. Largest packet ", largest, ", largest compressed ",hottest)
 	assert(largest < Room.MAX_RAW)
 	assert(hottest < Room.MAX_COMPRESSED)
 	print("PASS")

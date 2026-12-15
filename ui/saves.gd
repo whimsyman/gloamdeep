@@ -37,6 +37,7 @@ func save_slots():
 	for n in range(1,6):
 		var row=rows[n-1]
 		var button=btn("",186,162+(n-1)*82,908,74,app.choose_slot.bind(n),n==selected)
+		tag(button,"slot:%d"%n,"slot",n,n==selected)
 		button.disabled=loading and not row.ok
 		text("%02d"%n,9,6,63,60,25,GOLD,SERIF,1,false,button)
 		box(77,15,1,43,BRASS,Color.TRANSPARENT,0,button)

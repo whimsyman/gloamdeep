@@ -6,6 +6,7 @@ extends SceneTree
 
 const Game = preload("res://main.tscn")
 const Checkpoint = preload("res://net/checkpoint.gd")
+const Rules = preload("res://game/rules.gd")
 var leader
 var friend
 var deadline := 0
@@ -255,6 +256,20 @@ func _test() -> void:
 		_fail("Guest cast did not immediately predict its mana cost")
 		return
 	if not await _until("mana prediction confirmed by host",func():return guest._outbox.is_empty() and guest.h.mp<mana and absf(host.actors[id].mp-guest.h.mp)<1):return
+	host.actors[id].spells.append(7)
+	if not await _until("learned water spell reaches the guest",func():return 7 in guest.h.spells):return
+	guest.action("spell_l",7)
+	if not await _until("left hand selects a learned spell",func():return guest.h.spell_l==7 and guest.h.spell==0):return
+	mana=guest.h.mp
+	if not live: friend.room._relay.discard_next=true
+	guest.press("Cast left")
+	guest.press("Cast left")
+	if not is_equal_approx(mana-guest.h.mp,Rules.cost(guest.h,7)):
+		_fail("Left cast must predict exactly one mana charge")
+		return
+	if not await _until("one water pulse, right spell unchanged, host and guest agree on mana",func():
+		return guest._outbox.is_empty() and guest.h.last_hand=="L" and guest.h.spell==0 and host.actors[id].spell==0 and guest.h.mp<mana and absf(guest.h.mp-host.actors[id].mp)<1 and enemy.get("wet",0)>0
+	):return
 	host.earn(id, 65)
 	if not await _until("level and talent point", func(): return guest.h.level == 2 and guest.h.talents == 1):
 		return
@@ -405,10 +420,17 @@ func _late_test():
 	for m in host.mobs: m.stun=30.0
 	guest.action("equip",5)
 	if not await _until("guest re-equips recovered bow",func():return guest.h.wpn==5 and host.actors[id].wpn==5):return false
+	if not await _until("left hand survives save, reconnect and room change",func():return guest.h.spell_l==7 and host.actors[id].spell_l==7):return false
+	if not guest.h.light: guest.action("Offhand")
+	guest.action("Coat")
+	if not await _until("torch lights guest arrows and keeps both hands on bow",func():
+		return guest.h.coat=="fire" and guest.h.coat_n==3 and host.actors[id].coat_n==3 and Rules.appearance(guest.h).offhand=="none"
+	):return false
 	_mouse(MOUSE_BUTTON_LEFT,true)
 	if not await _until("bow draw reaches host",func():return host.actors[id].draw>.6):return false
 	_mouse(MOUSE_BUTTON_LEFT,false)
 	if not await _until("bow releases once",func():return host.actors[id].attack>.0 and host.actors[id].draw==0):return false
+	if not await _until("guest and host both consume one coated arrow",func():return guest.h.coat_n==2 and host.actors[id].coat_n==2):return false
 	var merchant=host.objects[2]
 	var old_position=merchant.pos
 	host.impact(id,{"kind":"object","key":2,"point":merchant.pos},1,false)
@@ -436,6 +458,9 @@ func _late_test():
 	guest.send_input()
 	if not await _until("deep-water swimming stays above the old movement height limit",func():
 		return guest.h.swimming and host.actors[id].swimming and host.actors[id].pos.y>pool.y+1.75 and guest.body.position.distance_to(host.actors[id].pos)<.2
+	):return false
+	if not await _until("immersion extinguishes the guest's fire arrows and light",func():
+		return guest.h.coat=="" and host.actors[id].coat=="" and not Rules.burning(guest.h)
 	):return false
 	var dive=InputEventKey.new()
 	dive.keycode=KEY_CTRL

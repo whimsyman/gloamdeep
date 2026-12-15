@@ -12,6 +12,7 @@ var feet=0.0
 var creep=0.0
 var cast_shape="bolt"
 var next_shot_l=0.0
+var mana_warning_at=0.0
 var slide_v=Vector3.ZERO
 
 func start(game,snapshot={}):
@@ -56,6 +57,9 @@ func build_floor(fresh):
 	drawing=false
 	pull=0.0
 	next_shot=t
+	next_shot_l=t
+	mana_warning_at=t
+	slide_v=Vector3.ZERO
 	primed=""
 	immersed=0.0
 	stroke=0.0
@@ -82,6 +86,7 @@ func build_floor(fresh):
 			a.mapped=town
 			a.guard=false
 			a.cd=0.0
+			a.cd_l=0.0
 			a.hurt=0.0
 			a.swimming=false
 			a.draw=0.0
@@ -203,6 +208,7 @@ func local_event(text,sound,extra):
 	if extra.has("hit"):
 		app.hud.damage(extra.hit,extra.amount,extra.crit)
 	if extra.get("hurt",false): shake=1.0
+	if extra.get("hurt",false) or extra.has("hit"): p.pad.buzz(extra.get("hurt",false))
 	if extra.has("ray"): effects.trace(extra.ray)
 	if extra.has("burst"): effects.burst("bone" if extra.kind in ["skeleton","boneking"] else "sever",extra.burst+Vector3.UP*.9)
 	if extra.has("ping"):
@@ -234,8 +240,18 @@ func move_stats(id,from,to):
 
 func look(rel):
 	var factor=.00036+.000037*p.o.sensitivity
-	body.rotation.y-=rel.x*factor
-	look_y=clampf(look_y-rel.y*factor*(-1 if p.o.invert else 1),-1.45,1.45)
+	turn(Vector2(rel.x,-rel.y if p.o.invert else rel.y)*factor)
+
+func cancel_gesture():
+	primed=""
+	sprint_on=false
+	drawing=false
+	pull=0.0
+	if h: h.draw=0.0
+
+func turn(delta):
+	body.rotation.y-=delta.x
+	look_y=clampf(look_y-delta.y,-1.45,1.45)
 	h.yaw=body.rotation.y
 	h.pitch=look_y
 
@@ -252,31 +268,33 @@ func press(cmd):
 		"Pack","Hero","Skills","Journal","Map": app.show_page(cmd.to_lower())
 		_: action(cmd)
 
-func cast_gap(s):
-	if s==7: return .22
-	if s==h.get("spell_l",-1) and h.spell==s: return .3
-	return .65
+func has_mana(spell):
+	var missing=R.cost(h,spell)-h.mp
+	if missing<=0: return true
+	# A channel can check both hands at physics rate, even with an empty pool.
+	if t>=mana_warning_at:
+		app.hud.tell("Need %d more mana"%ceili(missing))
+		mana_warning_at=t+1.4
+	return false
 
 func attempt_left():
 	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
 	var s=h.get("spell_l",-1)
 	if s<0 or s not in h.spells:
-		app.hud.tell("Nothing in your left hand   •   [%s] to choose"%p.key("Next left spell"))
+		app.hud.tell("Nothing in your left hand   •   [%s] to choose"%p.hint("Next left spell"))
 		return
-	if t<next_shot_l or (host and h.cd>.018 and h.get("last_hand","")=="L"): return
-	if h.mp<R.cost(h,s):
-		app.hud.tell("Need %d more mana"%ceili(R.cost(h,s)-h.mp))
-		return
+	if t+.001<next_shot_l or (host and h.cd_l>.018): return
+	if not has_mana(s): return
 	if s==5 and find_target(h,18,.965)<0:
 		app.hud.tell("Aim at a foe")
 		return
 	drawing=false
 	cast_shape=R.shape(s)
 	pulse=1.0
-	next_shot_l=t+(.22 if s==7 else (.3 if s==h.spell else .65))
+	next_shot_l=t+R.cast_gap(h,s)
 	action("Cast left")
 
-func attempt(cmd):
+func attempt(cmd,buffer=true):
 	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
 	if cmd=="Attack" and h.wpn==5:
 		if not drawing and t>=next_shot-.17:
@@ -285,15 +303,13 @@ func attempt(cmd):
 			app.audio.play("draw",.54)
 		return
 	if next_shot>t+.001 or (host and h.cd>.018):
-		if next_shot-t<.14:
+		if buffer and next_shot-t<.14:
 			primed=cmd
 			buffer_until=t+.16
 		return
 	primed=""
 	if cmd=="Cast":
-		if h.mp<R.cost(h):
-			app.hud.tell("Need %d more mana"%ceili(R.cost(h)-h.mp))
-			return
+		if not has_mana(h.spell): return
 		if h.spell==5 and find_target(h,18,.965)<0:
 			app.hud.tell("Aim at a foe")
 			return
@@ -301,7 +317,7 @@ func attempt(cmd):
 		cast_shape=R.shape(h.spell)
 		pulse=1.0
 	else: swing=1.0
-	next_shot=t+(cast_gap(h.spell) if cmd=="Cast" else R.speed(h))
+	next_shot=t+(R.cast_gap(h,h.spell) if cmd=="Cast" else R.speed(h))
 	action(cmd)
 
 func bow_input(dt,active):
@@ -310,7 +326,7 @@ func bow_input(dt,active):
 		pull=move_toward(pull,1.0,dt*2.8)
 		if not app.held("Attack") and pull>=.43 and t>=next_shot and (not host or h.cd<=.018):
 			drawing=false
-			next_shot=t+R.speed(h)-.09
+			next_shot=t+R.speed(h)
 			swing=1.0
 			h.draw=pull
 			action("Attack")
@@ -319,27 +335,30 @@ func bow_input(dt,active):
 	h.draw=pull
 
 func move(dt):
-	var active=app.screen=="play" and h.hp>0
+	var active=app.screen=="play" and h.hp>0 and not app.background_online and not p.pad.suspended
 	var dir=Vector3.ZERO
 	var water=world.water_depth(body.position)
 	var surface=world.floor_y(body.position)+water
 	var underwater=surface-body.position.y
 	h.swimming=water>1.25 and underwater>1.25
-	h.sneak=active and not h.swimming and p.down("Sneak")
+	h.sneak=active and not h.swimming and app.held("Sneak")
 	h.guard=false
 	h.sprint=false
 	if active:
 		if h.st<1.5: sprint_lock=true
 		if h.st>15: sprint_lock=false
 		h.guard=app.held("Block") and not h.swimming and h.st>=2 and h.stagger<=0 and swing<.52 and pulse<.52
-		dir=Vector3(int(p.down("Right"))-int(p.down("Left")),0,int(p.down("Back"))-int(p.down("Forward"))).normalized()
+		var axes=Vector2(int(p.down("Right"))-int(p.down("Left")),int(p.down("Back"))-int(p.down("Forward")))
+		axes=(axes+p.pad.move+p.touch.stick).limit_length(1.0)
+		dir=Vector3(axes.x,0,axes.y)
 		h.sprint=not sprint_lock and not h.guard and not h.sneak and dir.length()>0 and (sprint_on if p.o.toggle else p.down("Sprint"))
-		if primed!="" and t<=buffer_until and t>=next_shot:
+		if primed!="" and t>buffer_until: primed=""
+		if primed!="" and t>=next_shot:
 			var pending=primed
 			primed=""
 			attempt(pending)
-		elif app.held("Attack"): attempt("Attack")
-		if h.spell==7 and app.held("Cast"): attempt("Cast")
+		elif app.held("Attack"): attempt("Attack",false)
+		if h.spell==7 and app.held("Cast"): attempt("Cast",false)
 		if h.get("spell_l",-1)==7 and app.held("Cast left"): attempt_left()
 	else: primed=""
 	bow_input(dt,active)
@@ -496,7 +515,7 @@ func _process(dt):
 		var o=objects[i]
 		var v=view_objects[i]
 		v.visible=not o.used or o.kind=="chest"
-		if o.has("panel") and feature_states[o.panel]>0: v.visible=false
+		if o.has("panel") and (o.panel<0 or o.panel>=feature_states.size() or feature_states[o.panel]>0): v.visible=false
 		if o.kind=="chest":
 			var open=move_toward(float(v.get_meta("lid",0.0)),1.0 if (o.has("contents") and not o.has("owner_tag")) or o.used or (app.screen=="chest" and app.menu.chest_idx==i) else 0.0,dt*2.2)
 			v.set_meta("lid",open)

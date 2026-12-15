@@ -28,7 +28,7 @@ func _process(_dt):
 	return false
 
 func click(x,y):
-	var pos=Vector2(x,y)
+	var pos=app.menu.position+Vector2(x,y)
 	var motion=InputEventMouseMotion.new()
 	motion.position=pos
 	root.push_input(motion,true)

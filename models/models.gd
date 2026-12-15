@@ -668,12 +668,12 @@ func _aim_sleeve(joint:Node3D,hand:Node3D,side:int):
 	var direction := elbow-wrist
 	joint.transform = Transform3D(Basis(Quaternion(Vector3.UP,direction.normalized())).scaled_local(Vector3(1.26,direction.length(),1.26)),wrist)
 
-const SPELL_COLORS = {"bolt":"699fff","fire":"ff6121","frost":"52f4ff","thunder":"c1a2ff","heal":"ffe06e","drain":"ff2951","shadow":"a854fa"}
+const SPELL_COLORS = {"bolt":"699fff","fire":"ff6121","frost":"52f4ff","thunder":"c1a2ff","heal":"ffe06e","drain":"ff2951","shadow":"a854fa","water":"19e6b6"}
 const SPELL_DIGITS = {
 	"bolt":[0.0,0.03,1.31,1.41],"fire":[0.53,0.77,0.83,0.71],
 	"frost":[0.0,0.03,0.09,0.0],"thunder":[0.0,1.3,1.31,0.0],
 	"heal":[0.37,0.38,0.47,0.56],"drain":[0.51,0.65,0.87,1.19],
-	"shadow":[1.3,0.04,0.01,1.2]
+	"shadow":[1.3,0.04,0.01,1.2],"water":[0.05,0.29,0.63,0.93]
 }
 
 func _spell_mesh(key:String) -> Mesh:
@@ -696,6 +696,17 @@ func _spell_mesh(key:String) -> Mesh:
 				_tube(axis*1.7,axis*3.91,0.41,0.01,white,1.0)
 				for s in [-1,1]:
 					_tube(axis*1.81,axis*1.81+axis.rotated(Vector3.BACK,s*1.01)*1.38,0.22,0.02,white,0.95)
+		"water":
+			# A single drop suspended over a foreshortened ripple.
+			_loft([[-1.5,0.8,0.7],[-1.03,2.68,2.31],[-0.12,3.27,2.83],[0.9,2.32,2.07],[2.4,0.68,0.61],[3.84,0.04,0.04]],white,8,0.94)
+			var point := Vector3(3.87,-2.11,0)
+			for i in range(1,21):
+				var a := TAU*i/20
+				var next := Vector3(cos(a)*3.87,-2.11+sin(a)*0.89,sin(a)*1.71)
+				_tube(point,next,0.16,0.16,white,1)
+				point = next
+			for s in [-1,1]:
+				_orb(s*2.72,0.34+s*0.56,0.22,0.59,1.12,0.59,white,1,-s*0.51)
 		"thunder":
 			for i in 4:
 				var arc := Vector3.ZERO
@@ -750,6 +761,7 @@ func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
 		var angle:float = curls[i]+0.12*sin(time*4.13+i*0.6)
 		if key=="drain": angle += push*0.37
 		elif key=="fire": angle *= 1-push*0.85
+		elif key=="water": angle += charge*0.15*sin(time*9.0-i*1.17)
 		var hinge := Vector3(-2.1,1.69-1.13*i,0.93)
 		var curl := Basis(Vector3.UP,-angle)
 		r["finger"+str(i)].transform = Transform3D(curl,hinge-curl*hinge)
@@ -759,6 +771,11 @@ func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
 			r.palm.rotation += Vector3(-0.31+push*0.52,-0.29,-0.6)
 			r.palm.position.y += push*3.48
 		"frost": r.palm.rotation.z -= 0.83
+		"water":
+			var flow := sin(time*6.1)
+			r.palm.rotation += Vector3(-0.21,0.21,-1.17+flow*0.1)
+			r.palm.position += Vector3(0.62*flow,-1.22,-1.31+cos(time*6.1)*0.57)*charge
+			tilt = flow*0.08
 		"thunder":
 			r.palm.position.x += sin(time*35.0)*charge*0.93
 			tilt = sin(time*27.3)*0.52
@@ -777,6 +794,16 @@ func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
 	r.spell.position = r.palm.basis.inverse()*offset
 	r.spell.basis = r.palm.basis.inverse()*Basis(Vector3.BACK,tilt).scaled_local(Vector3.ONE*radius)
 
+# Tidal hose refreshes every 0.22 s. Keep the hand extended between pulses.
+func _stream_charge(model:Node3D,time:float,cast:float) -> float:
+	if cast<=0:
+		if model.has_meta("stream_start"): model.remove_meta("stream_start")
+		return 0.0
+	if not model.has_meta("stream_start"):
+		model.set_meta("stream_start",time-(1.0-cast)*0.43)
+	var elapsed:float = time-model.get_meta("stream_start")
+	return smoothstep(0,0.13,elapsed)*smoothstep(0,0.36,cast)
+
 func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:float,spell:String="",draw:float=0.0,swim:float=0.0):
 	var rig:Dictionary = viewmodel.get_meta("rig")
 	var kind:String = viewmodel.get_meta("kind")
@@ -788,6 +815,12 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	var cast_t := 1-clampf(cast,0.0,1.0)
 	var cast_wave := smoothstep(0.0,0.18,cast_t)*(1-smoothstep(0.54,1,cast_t))
 	var cast_push := smoothstep(0.11,0.43,cast_t)*(1-smoothstep(0.46,0.98,cast_t))
+	var active:String = spell if spell!="" else viewmodel.get_meta("spell","bolt")
+	if active=="water":
+		cast_wave = _stream_charge(viewmodel,time,cast)
+		cast_push = cast_wave*cast_wave
+	elif viewmodel.has_meta("stream_start"):
+		viewmodel.remove_meta("stream_start")
 	var guard := smoothstep(0,1,block)*(1-cast_wave)
 	var wind := smoothstep(0,0.23,p)*(1-smoothstep(0.23,0.43,p))
 	var swing := smoothstep(0.21,0.49,p)*(1-smoothstep(0.51,1,p))
@@ -856,7 +889,6 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	rig.palm.rotation = Vector3(0.58+0.37*cast_push,0.37+cast_push*0.18,-0.51+cast_wave*0.62)
 	rig.palm.scale = Vector3.ONE*1.29
 	if casting:
-		var active:String = spell if spell!="" else viewmodel.get_meta("spell","bolt")
 		_color_spell(viewmodel,active)
 		_gesture(rig,active,time,cast_wave,cast_push)
 	if paired:
@@ -1890,11 +1922,17 @@ func animate(model:Node3D,time:float,move:float,attack:float,hurt:float,block:fl
 	if rig.has("lamp") and rig.has("flame0"): _flicker(rig,time,stride*0.13)
 	if rig.has("tail"): rig.tail.rotation.y = sin(time*3.01)*0.36+stride*0.26
 	if rig.has("spell"):
+		var active:String = model.get_meta("spell","bolt")
+		if active=="water":
+			casting = _stream_charge(model,time,cast)
+		elif model.has_meta("stream_start"):
+			model.remove_meta("stream_start")
 		rig.spell.visible = casting>0.02
 		if rig.spell.visible:
-			_color_spell(model,model.get_meta("spell","bolt"))
+			_color_spell(model,active)
 			rig.spell.position = Vector3(0,-13.96,3.63)
 			rig.spell.rotation = Vector3(time*3.14,time*1.83,time*4.11)
+			if active=="water": rig.spell.rotation = Vector3(PI/2,0,sin(time*6.1)*0.08)
 			rig.spell.scale = Vector3.ONE*(0.29+casting*0.6)
 	body.position = origin
 	match kind:

@@ -26,6 +26,42 @@ var wait_key=""
 var dirty=false
 var last_hover=-500
 
+func pad_on():
+	return p!=null and p.pad!=null and p.pad.active
+
+# Every interactive control gets a stable address across menu rebuilds. Give
+# moving entries (inventory items, spells, etc.) a key independent of position.
+func tag(v,id,role="",index=-1,preferred=false):
+	v.set_meta("pad_id",id)
+	v.set_meta("pad_role",role)
+	v.set_meta("pad_index",index)
+	v.set_meta("pad_default",preferred)
+	return v
+
+func on_inspect(v,fn):
+	v.focus_entered.connect(fn)
+	v.mouse_entered.connect(func():
+		if not pad_on(): fn.call())
+
+func alt_label(v,caption):
+	v.set_meta("mouse_text",v.text)
+	v.set_meta("pad_text",caption)
+	return v
+
+func command_hint(v,format,commands):
+	v.set_meta("hint_format",format)
+	v.set_meta("hint_keys",commands)
+	refresh_hint(v)
+	return v
+
+func refresh_hint(v):
+	var keys=[]
+	var directions={"↑":"D-pad up","↓":"D-pad down","←":"D-pad left","→":"D-pad right"}
+	for command in v.get_meta("hint_keys"):
+		var hint=p.hint(command)
+		keys.append(directions.get(hint,hint))
+	v.text=v.get_meta("hint_format")%keys
+
 func place(v,x,y,w,h,root=self):
 	root.add_child(v)
 	v.position=Vector2(x,y)
@@ -91,7 +127,7 @@ func btn(s,x,y,w,h,fn,chosen=false,fs=21,glyph="",font=BODY):
 	v.add_theme_stylebox_override("focus",skin(Color.TRANSPARENT,Color("ad8c59"),1))
 	v.mouse_entered.connect(func():
 		var now=Time.get_ticks_msec()
-		if not v.disabled and now-last_hover>80:
+		if not pad_on() and not v.disabled and now-last_hover>80:
 			app.audio.play("hover",.26)
 			last_hover=now)
 	v.pressed.connect(func():
@@ -202,8 +238,15 @@ func _process(dt):
 	if visible: queue_redraw()
 
 func _draw():
-	if not app or app.run: return
-	draw_texture_rect(ART,Rect2(0,0,1280,720),false)
+	if not app: return
+	# The controls sit in the centred 16:9 safe area. Artwork and dimming
+	# extend to the viewport edges on taller and ultrawide screens.
+	var screen_rect=Rect2(-position,get_viewport_rect().size)
+	if not app.run:
+		var cover=maxf(screen_rect.size.x/1280.,screen_rect.size.y/720.)
+		var extent=Vector2(1280,720)*cover
+		draw_texture_rect(ART,Rect2(screen_rect.get_center()-extent*.5,extent),false)
+	if app.screen!="title": draw_rect(screen_rect,Color("0b08067a") if not app.run else Color("0e0b086c"))
 	if app.screen!="title": return
 	for i in 37:
 		var k=fmod(i*.331+clock*.025,.99)

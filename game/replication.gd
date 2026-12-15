@@ -1,4 +1,5 @@
 extends "res://game/simulation.gd"
+const Checkpoint=preload("res://net/checkpoint.gd")
 
 var body:CharacterBody3D
 var cam:Camera3D
@@ -43,6 +44,7 @@ var _predicted_sound := ""
 var _acting_peer := ""
 var _sent_guard := false
 var _sent_draw := false
+var _moves_left := {}
 const MENU_PAGES = ["pack","hero","skills","shop","relics","outfit","vault","chest","healer","scholar","smith","journal","echo"]
 const ITEM_ACTIONS = ["activate","expend","sell","drop","deposit","move_item"]
 const SNAPSHOT_INTERVAL := .092
@@ -52,6 +54,7 @@ func pack():
 	return {"type":"state","depth":depth,"seed":run_seed,"actors":actors,"mobs":mobs,"ward":ward,
 		"objects":objects,"diff":difficulty,"version":3,"town":town,"sigils":sigils,"rng":rng.state,
 		"feature_states":feature_states,"hazards":hazards,"friendly":friendly,"trap_clock":trap_clock,
+		"burning_feats":burning_feats,"burn_scan":burn_scan,
 		"campaign":app.progress.campaign if online else "","acks":_acks,
 		"spawn":world.spawn,"spawn_yaw":world.yaw}
 
@@ -60,6 +63,11 @@ func unpack(data):
 	run_seed=data.seed
 	actors=data.actors
 	mobs=data.mobs
+	for actor in actors.values():
+		if not actor.has("cd_l") or not actor.has("spell_l"): R.upgrade(actor)
+	for m in mobs:
+		if not m.has("home"): m.home=m.pos
+		if not m.has("rage"): m.rage=false
 	objects=data.objects
 	ward=data.ward
 	town=data.get("town",false)
@@ -68,6 +76,8 @@ func unpack(data):
 	difficulty=data.diff
 	feature_states=data.get("feature_states",[])
 	hazards=data.get("hazards",[])
+	burning_feats=data.get("burning_feats",{})
+	burn_scan=data.get("burn_scan",0.0)
 	friendly=data.get("friendly",false)
 	trap_clock=data.get("trap_clock",0.0)
 
@@ -107,6 +117,7 @@ func forget_peer(id):
 	_acks.erase(id)
 	_tracks.erase(id)
 	_waiting_events.erase(id)
+	_moves_left.erase(id)
 
 func event(id,text="",sound="",extra={}):
 	# Realtime effects can travel immediately. Deliver UI changes with the
@@ -143,6 +154,7 @@ func sync_tick(dt):
 	if _last_floor!=floor_key:
 		_tracks.clear()
 		last_input.clear()
+		_moves_left.clear()
 		if _last_floor!="": _waiting_events.clear()
 		_last_floor=floor_key
 	if _refresh_page!="":
@@ -176,13 +188,16 @@ func network(id,data):
 	elif id==app.room.host_id:
 		match data.get("type"):
 			"correct":
-				if data.get("depth")==depth and data.get("town")==town:
+				if data.get("depth")==depth and data.get("town")==town and data.get("pos") is Vector3 and data.pos.is_finite() and world.cells.has(world.cell(data.pos)):
 					body.position=data.pos
 					body.velocity=Vector3.ZERO
 					h.pos=body.position
 			"state":
-				if data.actors.has(me): _receive_state(data)
-			"event": local_event(data.text,data.sound,data.extra)
+				if Checkpoint.valid_state(data,me) and data.seed==run_seed and data.get("campaign")==app.progress.campaign:
+					_receive_state(data)
+			"event":
+				if data.get("text") is String and data.get("sound") is String and Checkpoint.valid_event(data.get("extra")):
+					local_event(data.text,data.sound,data.extra)
 
 func _receive_input(id,data):
 	var ack=data.get("received",0)
@@ -194,18 +209,25 @@ func _receive_input(id,data):
 	if a.hp<=0: return
 	var dest=data.get("pos")
 	if not dest is Vector3 or not dest.is_finite() or not data.get("yaw") is float or not data.get("pitch") is float: return
-	if not is_finite(data.yaw) or not is_finite(data.pitch): return
+	if not is_finite(data.yaw) or not is_finite(data.pitch) or dest.length_squared()>8192*8192: return
 	var delta=clampf(t-last_input.get(id,t-.5),0,1.5)
 	last_input[id]=t
 	var height=dest.y-world.floor_y(dest)
 	var water=world.water_depth(dest)
-	if dest.distance_to(a.pos)<delta*12.0+1.4 and height>=-.45 and height<=maxf(1.75,water+1.1) and world.clear(a.pos,dest):
+	# A shared allowance absorbs jitter once, even when several packets
+	# arrive on the same frame. Additional packets cannot mint movement.
+	var budget=minf(18.0,_moves_left.get(id,1.4)+delta*12.0)
+	var distance=dest.distance_to(a.pos)
+	if distance<=budget and height>=-.45 and height<=maxf(1.75,water+1.1) and world.clear(a.pos,dest) and not walled(a.pos,dest):
+		_moves_left[id]=minf(1.4,budget-distance)
 		move_stats(id,a.pos,dest)
 		a.pos=dest
 		_sample(id,dest)
 	else:
+		_moves_left[id]=minf(1.4,budget)
 		app.room.send({"type":"correct","pos":a.pos,"depth":depth,"town":town},id)
-	a.swimming=world.water_depth(a.pos)+world.floor_y(a.pos)-a.pos.y>1.25
+	var deep=world.water_depth(a.pos)
+	a.swimming=deep>1.25 and deep+world.floor_y(a.pos)-a.pos.y>1.25
 	var was_guarding=a.guard
 	a.guard=data.get("guard",false)==true and not a.swimming and a.st>=2 and a.stagger<=0 and a.attack<.55 and a.cast<.55
 	if was_guarding!=a.guard: net_t=0.0
@@ -230,7 +252,7 @@ func _receive_input(id,data):
 			if cmd in ITEM_ACTIONS and _item_at(a,cmd,n)!=command[7]: continue
 			# An input can be resent after the camera has moved. Replay the
 			# aim and bow release from the original command, then restore view.
-			if cmd in ["Attack","Cast","Use"]:
+			if cmd in ["Attack","Cast","Cast left","Use"]:
 				if not command[3] is float or not command[4] is float or not command[5] is float: continue
 				if not is_finite(command[3]) or not is_finite(command[4]) or not is_finite(command[5]): continue
 				a.yaw=command[3]
@@ -301,7 +323,7 @@ func ui_signature():
 		"hero": return hash([h.gold,h.xp,h.level,h.points,h.stats,h.armor,h.ward,h.worn,h.kills,h.gear,h.wpn])
 		"skills": return hash([h.gold,h.level,h.talents,h.rank,h.use.map(func(v):return floori(v*10))])
 		"outfit": return hash([h.gold,h.level,h.worn,h.wpn,h.light,h.items])
-		"relics": return hash([h.gold,h.level,h.gear,h.wpn,h.spells,h.spell,h.bag,h.items,h.worn])
+		"relics": return hash([h.gold,h.level,h.gear,h.wpn,h.spells,h.spell,h.spell_l,h.bag,h.items,h.worn,h.quick])
 		"journal","echo": return hash([h.gold,h.level,h.notes,h.memories,h.quest])
 		_: return hash([h.gold,h.trade,h.pages])
 
@@ -324,11 +346,12 @@ func send_input(cmd="",i=0):
 		var predicted=""
 		if cmd=="Attack" and not h.guard and h.stagger<=0:
 			predicted=R.WEAPONS[h.wpn]
-		elif cmd=="Cast" and h.mp>=R.cost(h) and h.spell in h.spells and not h.guard and h.stagger<=0:
-			if h.spell!=5 or find_target(h,18,.965)>=0:
-				cost=R.cost(h)
+		elif cmd in ["Cast","Cast left"] and not h.guard and h.stagger<=0:
+			var spell=h.spell_l if cmd=="Cast left" else h.spell
+			if spell in h.spells and h.mp>=R.cost(h,spell) and (spell!=5 or find_target(h,18,.965)>=0):
+				cost=R.cost(h,spell)
 				h.mp-=cost
-				predicted=R.sound(h.spell)
+				predicted=R.sound(spell)
 		if predicted!="": app.audio.play(predicted)
 		_sequence+=1
 		_outbox.append([_sequence,cmd,i,body.rotation.y,float(look_y),float(h.draw),cost,_item_at(h,cmd,i),predicted])

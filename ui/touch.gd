@@ -15,10 +15,12 @@ const GOLD=Color("dcb97f")
 const BUTTONS=[
 	["attack",Vector2(1150,455),70,"ATK","hold","Attack"],
 	["block",Vector2(1015,530),50,"BLOCK","hold","Block"],
-	["jump",Vector2(1175,305),42,"JUMP","tap","Jump"],
+	["jump",Vector2(1175,305),42,"JUMP","hold","Jump"],
 	["use",Vector2(1040,395),44,"USE","tap","Use"],
-	["cast",Vector2(1040,295),38,"CAST","tap","Cast"],
+	["cast",Vector2(1040,295),38,"CAST","hold","Cast"],
 	["spell",Vector2(945,295),28,"»","tap","Next spell"],
+	["left_spell",Vector2(840,295),27,"L »","tap","Next left spell"],
+	["left_cast",Vector2(840,386),39,"L CAST","hold","Cast left"],
 	["light",Vector2(945,395),32,"TORCH","tap","Offhand"],
 	["coat",Vector2(925,490),32,"ARROW","tap","Coat"],
 	["heal",Vector2(60,195),30,"HP","tap","Quick heal"],
@@ -37,7 +39,7 @@ func _ready():
 	z_index=40
 
 func enabled():
-	return p!=null and p.o.get("touch",0)==1
+	return p!=null and p.o.touch
 
 func shown():
 	return enabled() and active and app and app.screen=="play" and app.run!=null
@@ -46,9 +48,9 @@ func is_down(k):
 	return held.get(k,false)
 
 func _process(_dt):
-	if not enabled():
+	if not enabled() and active:
 		active=false
-		held.clear()
+		_release_all()
 	visible=shown()
 	if visible: queue_redraw()
 
@@ -61,10 +63,6 @@ func _set_stick(p):
 	var d=p-stick_origin
 	if d.length()>STICK_R: d=d.normalized()*STICK_R
 	stick=d/STICK_R
-	held["Forward"]=stick.y<-.28
-	held["Back"]=stick.y>.28
-	held["Left"]=stick.x<-.28
-	held["Right"]=stick.x>.28
 	if stick.length()>.97 and not held.get("Sneak",false): held["Sprint"]=true
 	elif touches.values().all(func(t):return t.role!="sprint"): held["Sprint"]=held.get("SprintLatch",false)
 
@@ -74,38 +72,43 @@ func _release_all():
 	stick=Vector2.ZERO
 
 func _input(e):
-	if e is InputEventScreenTouch and not active and enabled():
+	if e is InputEventScreenTouch and e.pressed and enabled():
+		p.pad.desktop()
 		active=true
 	if not shown():
 		if not touches.is_empty(): _release_all()
 		return
 	if e is InputEventScreenTouch:
-		var p=e.position
+		var pos=e.position-position
 		if e.pressed:
-			var b:Variant=_button_at(p)
+			var b:Variant=_button_at(pos)
 			if b:
 				touches[e.index]={"role":b[0]}
 				match b[4]:
 					"hold":
 						held[b[5]]=true
-						if b[5]=="Attack": app.run.press("Attack")
+						if b[5]!="Block": app.run.press(b[5])
 					"toggle":
-						held[b[5]]=not held.get(b[5],false)
+						if b[5]=="Sneak" and app.run.h.swimming:
+							held["Sneak"]=true
+							touches[e.index].dive=true
+						else: held[b[5]]=not held.get(b[5],false)
 						if b[5]=="Sprint": held["SprintLatch"]=held["Sprint"]
+						if b[5]=="Sprint" and p.o.toggle: app.run.press("Sprint")
 					_:
 						if b[5]=="Escape": app.back()
 						else: app.run.press(b[5])
-			elif p.x<460 and p.y>240:
-				stick_origin=p
+			elif pos.x<460 and pos.y>240:
+				stick_origin=pos
 				touches[e.index]={"role":"stick"}
-				_set_stick(p)
+				_set_stick(pos)
 			else:
-				touches[e.index]={"role":"look","last":p}
+				touches[e.index]={"role":"look","last":pos}
 		else:
 			if touches.has(e.index):
 				var t=touches[e.index]
+				if t.get("dive",false): held["Sneak"]=false
 				if t.role=="stick":
-					for k in ["Forward","Back","Left","Right"]: held[k]=false
 					stick=Vector2.ZERO
 					if not held.get("SprintLatch",false): held["Sprint"]=false
 				for b in BUTTONS:
@@ -114,7 +117,7 @@ func _input(e):
 		get_viewport().set_input_as_handled()
 	elif e is InputEventScreenDrag and touches.has(e.index):
 		var t=touches[e.index]
-		if t.role=="stick": _set_stick(e.position)
+		if t.role=="stick": _set_stick(e.position-position)
 		elif t.role=="look":
 			app.run.look(e.relative*2.4)
 		get_viewport().set_input_as_handled()

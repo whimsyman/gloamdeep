@@ -211,15 +211,6 @@ func _doors() -> void:
 				continue
 			if _level.liquids.has(c):
 				continue
-			# Skip wide openings: a door there would leave an open path right beside it.
-			var side := Vector2i(d.y,d.x)
-			var wide := false
-			for s: int in [-1,1]:
-				var q: Vector2i = c+side*s
-				if _level.cells.has(q) and _level.cells.has(q+d):
-					wide = true
-			if wide:
-				continue
 			chances.append([c,d])
 	_mix(chances)
 	for entry in chances:
@@ -227,7 +218,13 @@ func _doors() -> void:
 		var d: Vector2i = entry[1]
 		if _reserved.has(c) or _reserved.has(c+d):
 			continue
-		_place("door",c,d,true)
+		# Preserve the seeded shuffle, occupancy and save slot for every old
+		# doorway. A wider opening receives a static, unobstructed arch.
+		var feature := _place("door",c,d,true)
+		if _level.open_flank(c,d,1) or _level.open_flank(c,d,-1):
+			feature.kind="arch"
+			feature.erase("other")
+			feature.erase("bounds")
 		if _reserved.size()>=_rooms.size()*2:
 			break
 

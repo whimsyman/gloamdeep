@@ -63,7 +63,7 @@ func update_features(states: Array, dt: float) -> void:
 
 func _set_block(i: int, enabled: bool) -> void:
 	var f := features[i]
-	if not f.has("block"):
+	if not f.has("block") or f.kind=="arch":
 		return
 	var a: Vector2i = f.block
 	var b: Vector2i = f.get("other", a)
@@ -117,6 +117,11 @@ func center(c: Vector2i) -> Vector3:
 
 func cell(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x / tile + 0.5), floori(p.z / tile + 0.5))
+
+# The left/right edge of an opening needs a jamb only where it meets a wall.
+func open_flank(c: Vector2i, d: Vector2i, side: int) -> bool:
+	var near := c+Vector2i(-d.y,d.x)*side
+	return cells.has(near) and cells.has(near+d)
 
 ## Grid raycast. When crossing a corner exactly, neither flank may be solid.
 func clear(a: Vector3, b: Vector3, ignore_feature := -1) -> bool:

@@ -1,4 +1,4 @@
-extends "res://ui/saves.gd"
+extends "res://ui/focus.gd"
 
 var story_index=0
 var recalled=-1
@@ -9,6 +9,8 @@ var code=""
 
 func render():
 	dirty=false
+	if keyboard and app.screen==_page: return
+	before_render()
 	cancel_grab()
 	first_button=null
 	preview=null
@@ -19,10 +21,8 @@ func render():
 	var page=app.screen
 	visible=page!="play"
 	if not visible: return
-	if page!="title": box(0,0,1280,720,Color("0b08067a") if not app.run else Color("0e0b086c"))
 	if page in PAGES:
 		journal_page(page)
-		return
 	match page:
 		"title": title()
 		"slots","replace_slot": save_slots()
@@ -32,9 +32,11 @@ func render():
 		"smith","scholar","healer": trade(page)
 		"create": creator()
 		"settings": settings()
+		"pad_bindings": pad_bindings()
 		"online","lobby","connecting": party_page(page)
 		"pause","abandon","overwrite": pause_menu(page)
 		"codex","chapter","note","fallen","victory","error","warden": story(page)
+	after_render()
 	queue_redraw()
 
 func title():
@@ -53,14 +55,14 @@ func title():
 	for i in actions.size():
 		var row=actions[i]
 		var b=btn("",92,title_y()+i*57,332,50,row[2])
+		tag(b,row[1],"title",i)
 		for k in ["normal","hover","pressed","focus"]: b.add_theme_stylebox_override(k,StyleBoxEmpty.new())
 
 		var tx=text(row[0],80,0,250,50,25,IVORY,SERIF,0,false,b)
 		title_buttons.append(tx)
-		b.mouse_entered.connect(highlight.bind(i))
-		b.focus_entered.connect(highlight.bind(i))
+		on_inspect(b,highlight.bind(i))
 	highlight(0)
-	text("G L O A M D E E P     /     2 . 1 . 0",26,666,330,35,14,Color("baa68d"),BODY)
+	text("G L O A M D E E P     /     2 . 2 . 0",26,666,330,35,14,Color("baa68d"),BODY)
 	if app.best>0: text("DEEPEST FLOOR    %02d"%app.best,935,663,300,32,16,GOLD,SERIF,2)
 
 func highlight(i):
@@ -97,6 +99,7 @@ func creator():
 		box(5,5,36,26,Color(R.DYES[i]),GOLD if o.palette==i else Color.TRANSPARENT,1,b)
 	text("NAMETAG",499,128,310,31,17,GOLD,SERIF)
 	var field_name=field(o.name,500,164,317,16,"Adventurer")
+	tag(field_name,"name","field",-1,true)
 	field_name.text_changed.connect(func(n): p.o.name=n)
 	btn("Roll name",830,164,145,44,roll_name)
 	btn(R.DIFFICULTIES[o.difficulty]+"   ›",987,164,162,44,change.bind("difficulty",(o.difficulty+1)%3),false,19).disabled=app.mode=="join"
@@ -106,7 +109,8 @@ func creator():
 		var key="race" if row==0 else "job"
 		text("ANCESTRY" if row==0 else "CALLING",500,y,342,29,17,GOLD,SERIF)
 		for i in 10:
-			btn(names[i].capitalize(),500+i%5*131,y+33+i/5*40,124,36,change.bind(key,i),i==o[key],19)
+			var choice=btn(names[i].capitalize(),500+i%5*131,y+33+i/5*40,124,36,change.bind(key,i),i==o[key],19)
+			tag(choice,"%s:%d"%[key,i],key,i)
 		text(R.RACE_TEXT[o.race] if row==0 else R.JOB_TEXT[o.job],500,y+111,657,38,20,PALE)
 	for i in 5:
 		text(R.STATS[i].left(3).to_upper(),130+67*i,564,65,23,15,GOLD,SERIF,1)
@@ -114,13 +118,14 @@ func creator():
 	if app.mode!="join":
 		text("World seed",500,546,120,44,20,PALE)
 		var seed_field=field(app.seed_text,630,546,519,22,"Random each run")
+		tag(seed_field,"seed","field")
 		seed_field.text_changed.connect(func(n): app.seed_text=n)
 	if app.mode!="join":
 		text("SAVE SLOT  %02d"%app.slot,497,592,652,23,15,GOLD,SERIF,2)
 	line(127,619,1022)
 	btn("Back",129,631,168,44,app.back,false,19,"",SERIF)
 	text(Catalog.item(hero.worn.weapon).name+"    /    "+str(R.hp(hero))+" HP    /    "+str(R.mp(hero))+" MP",315,633,487,40,20,PALE,BODY,1)
-	btn({"solo":"Begin descent","join":"Join party","host":"Create party"}[app.mode],813,631,336,44,app.confirm_hero,true,19,"",SERIF)
+	tag(btn({"solo":"Begin descent","join":"Join party","host":"Create party"}[app.mode],813,631,336,44,app.confirm_hero,true,19,"",SERIF),"begin")
 
 func roll_name():
 	p.o.name=["Wren","Petra","Hadrian","Brom","Kesh","Osric","Halda","Rook","Zephyr","Ysolde","Mira","Dorn"].pick_random()
@@ -138,8 +143,9 @@ func party_page(page):
 		else: btn("Host a party",330,266,620,54,app.new_game.bind(true),true,22)
 		text("JOIN WITH A CODE",330,336,555,36,17,GOLD,SERIF)
 		var code_field=field(code,330,377,411,29,"XXXX-XXXX-XXXX")
+		tag(code_field,"code","field")
 		code_field.text_changed.connect(func(s): code=s)
-		btn("Join party",753,377,197,45,app.join_game)
+		tag(btn("Join party",753,377,197,45,app.join_game),"join")
 		text(app.guest_summary(),290,427,700,35,18,TEAL,BODY,1)
 		text("Experimental public relay   /   Share your code only with friends.",285,467,710,40,19,PALE,BODY,1)
 	elif page=="lobby":
@@ -153,7 +159,7 @@ func party_page(page):
 			text(a.name,411,y,265,36,23)
 			text(R.RACES[a.race].capitalize()+" "+R.JOBS[a.job].capitalize(),662,y,254,36,20,PALE,BODY,2)
 			i+=1
-		if app.room.is_host: btn("Start expedition",620,531,328,49,app.launch,true,22)
+		if app.room.is_host: tag(btn("Start expedition",620,531,328,49,app.launch,true,22),"launch","",-1,true)
 		else: text("Waiting for host…",586,531,360,49,21,TEAL,BODY,2)
 	else: text("Connecting to the relay…",320,290,640,90,28,GOLD,BODY,1)
 	btn("Back" if page=="online" else "Leave",327,531,177,49,app.back)
@@ -170,14 +176,14 @@ func pause_menu(page):
 		if page=="abandon": desc="Progress is saved. Leaving will disconnect your party." if app.room.is_host else "You can return when the host resumes this run."
 		text(desc,434,237,412,102,24,PALE,BODY,1,true)
 		btn("Replace save" if page=="overwrite" else "Leave party",457,385,366,59,app.really_leave,true,21,"",SERIF)
-		btn("Cancel",457,460,366,54,app.back)
+		tag(btn("Cancel",457,460,366,54,app.back),"cancel","",-1,true)
 		return
 	var online=app.run.online
 	text("Expedition" if online else "Paused",396,114,488,78,54,IVORY,HEAD,1)
 	line(430,208,420)
 	if online: btn(app.room.code+"    •    Copy",453,223,374,46,copy_code)
 	else: text("Slot %02d     /     World seed    "%app.slot+str(app.run.run_seed),421,224,438,45,21,PALE,BODY,1)
-	nav("Resume",453,287,374,53,"play",true,23)
+	tag(nav("Resume",453,287,374,53,"play",true,23),"resume","",-1,true)
 	nav("Adventurer’s journal",453,351,374,53,"journal")
 	nav("Settings",453,415,374,53,"settings")
 	btn("Leave party" if online else "Save & return to title",453,479,374,53,app.exit_run)
@@ -228,7 +234,7 @@ func story(page):
 	if page=="codex":
 		btn("‹",315,519,70,51,story_change.bind(-1),false,32).disabled=story_index==0
 		btn("›",895,519,70,51,story_change.bind(1),false,32).disabled=story_index==5
-	btn(action,456,519,368,51,app.back,true,20,"",SERIF)
+	tag(btn(action,456,519,368,51,app.back,true,20,"",SERIF),"return","",-1,true)
 
 func story_change(n):
 	story_index=clampi(story_index+n,0,5)
@@ -255,6 +261,7 @@ func vault():
 	frame(80,85,1120,550)
 	var a=app.run.h
 	text("Lowtown storehouse",102,108,1076,63,45,IVORY,HEAD,1)
+	var detail=text("Select an item to move it. Equipped items stay in your pack.",128,548,787,53,21,PALE)
 	for j in 2:
 		var items=a.items if j==0 else a.stash
 		var left=121+j*538
@@ -266,9 +273,10 @@ func vault():
 				continue
 			var it=Catalog.item(items[i])
 			thumbnail(it,8,6,58,b)
+			tag(b,("deposit:" if j==0 else "take:")+str(i),"vault",j)
+			on_inspect(b,detail.set_text.bind(it.name+"    /    "+it.info))
 			b.tooltip_text=it.name
 			if j==0 and it.id in a.worn.values(): b.disabled=true
-	text("Select an item to move it. Equipped items stay in your pack.",128,548,787,53,21,PALE)
 	btn("Done",951,552,182,45,app.back,true)
 
 
@@ -302,8 +310,8 @@ func chest_view():
 			var it=Catalog.item(items[index])
 			var b=btn("",x,y,75,60,r.action.bind("take_slot",chest_idx*100+index))
 			thumbnail(it,10,1,58,b)
-			b.mouse_entered.connect(describe.bind(nameplate,info,it))
-			b.focus_entered.connect(describe.bind(nameplate,info,it))
+			tag(b,"take:%d"%j,"loot",j,j==0)
+			on_inspect(b,describe.bind(nameplate,info,it))
 			if j==0: describe(nameplate,info,it)
 		else: box(x,y,75,60,Color("151310"),Color("3b3026"),1)
 		var cell=box(x+546,y,75,60,Color("191612"),Color("44382b"),1)
@@ -311,13 +319,14 @@ func chest_view():
 			var it=Catalog.item(r.h.items[slots[j]])
 			thumbnail(it,10,1,58,cell)
 			cell.mouse_filter=MOUSE_FILTER_STOP
-			cell.mouse_entered.connect(describe.bind(nameplate,info,it))
+			tag(cell,"packed:%d"%j,"packed",j)
+			on_inspect(cell,describe.bind(nameplate,info,it))
 	if actual.is_empty(): nameplate.text="No gear left" if o.has("contents") else "Opening…"
 	icon("coin",677,487,29)
 	text(str(o.get("coins",0))+" gold"+("    +    supplies" if o.has("supplies") else ""),716,479,425,42,22,GOLD)
 	text("Coins and provisions come with the first item.",676,515,490,28,18,PALE)
 	btn("Close",124,552,168,43,app.back)
-	btn("Take all",879,552,276,43,r.action.bind("chest",chest_idx*10+9),true,18,"",SERIF).disabled=o.used
+	tag(btn("Take all",879,552,276,43,r.action.bind("chest",chest_idx*10+9),true,18,"",SERIF),"take_all").disabled=o.used
 	if o.used: app.show_page.call_deferred("play")
 
 func describe(nameplate,info,item):

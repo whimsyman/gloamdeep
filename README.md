@@ -2,7 +2,7 @@
 
 The bell at Caerholt rings twice tonight. The second note is your voice.
 
-[**Download Gloamdeep for Windows x64**](https://github.com/whimsyman/gloamdeep/releases/latest/download/Gloamdeep-Windows.zip) · [All releases](https://github.com/whimsyman/gloamdeep/releases)
+[**Steam Deck and Linux x64**](https://github.com/whimsyman/gloamdeep/releases/latest/download/Gloamdeep-Linux.zip) · [**Windows x64**](https://github.com/whimsyman/gloamdeep/releases/latest/download/Gloamdeep-Windows.zip) · [All releases](https://github.com/whimsyman/gloamdeep/releases)
 
 A first-person dungeon crawler for one to four players, rebuilt in Godot 4.7.2 from Gloamdeep v64. Explore twenty seeded floors, trade with the survivors and recover the five memories of the bell child. Play solo offline or gather a party with a room code.
 
@@ -24,7 +24,36 @@ Choose **New Game**, select one of five save slots, then set a nametag, ancestry
 
 Walk a couple of steps forward. Open the chest on the left and read the note on the right. The merchant, Edda, is behind you to your right. Press E on doors. Watch for raised stones, red books, movable torches, loose chains, grinning skulls and cracked walls. Follow the halls to the glowing portal. Check your map at intersections. A survey scroll reveals a floor, and completing Edda’s three-kill bounty adds an exit bearing to the minimap.
 
-### Default controls
+### Steam Deck and controllers
+
+Extract **Gloamdeep-Linux.zip** in Desktop Mode. In Steam, add `Gloamdeep.x86_64` as a non-Steam game, choose a standard Gamepad layout, and launch it in Gaming Mode. If your extractor cleared the executable permission, enable it under Properties → Permissions. The game uses a native Linux binary. Leave the compatibility tool disabled for this build.
+
+When the game detects Steam Deck on a fresh profile, it starts borderless with a 75% 3D scale, full-resolution interface, toggle sprint and film grain off. Existing profiles keep their settings. Display offers 40 and 45 fps caps. Try **Controller → Look response → Fine aim** for small movements, or raise the affected deadzone if a stick drifts. If Steam Input sends gyro as mouse movement, **Controls → Input device → Controller** keeps controller hints during aiming.
+
+| Gameplay | Standard layout |
+| --- | --- |
+| Move, look | Left and right sticks |
+| Sprint, light arrows | Click the left or right stick |
+| Jump, sneak | A, B. Hold A to rise or B to dive in deep water |
+| Interact, switch light | X, Y |
+| Attack, guard | RT, LT. Hold RT to draw a bow, release to fire |
+| Cast left, right | LB, RB |
+| Next / previous carried weapon | D-pad right / left |
+| Quick heal / mana | D-pad up / down |
+| Pack, pause | Tap View, press Menu |
+| Cycle right / left spell | Hold View and press up / down |
+| Map / loadout | Hold View and press left / right |
+| Signal, skills, journal, hero | Hold View and press A, B, X, Y respectively |
+
+Hold **View** to see the shortcuts in play. Under **Settings → Controller → Customize buttons**, select an action and press the new button or trigger. The displaced action takes its old button. Menu cancels assignment. Choose **Custom** to return to your saved layout after trying a preset. Gameplay changes leave the menu controls and View shortcuts in place.
+
+Use the D-pad or left stick in menus. A selects, B goes back and LB / RB change tabs. Choose a text field to open the controller keyboard. Menu accepts a draft and B cancels it. In the pack, X picks up a stack, A places it and B cancels the move. Y drops the selected item. In the spellbook, LT assigns a spell to the left hand and RT assigns it to the right. X clears the left hand. Disconnecting the active pad pauses solo play. The world keeps moving online.
+
+| Hold View in play | Customize buttons |
+| --- | --- |
+| ![Shortcut guide at 1280×800](docs/shortcuts.png) | ![Controller settings](docs/bindings.png) |
+
+### Keyboard and mouse
 
 | Action | Input |
 | --- | --- |
@@ -39,7 +68,9 @@ Walk a couple of steps forward. Open the chest on the left and read the note on 
 | Drop an item or cancel a move | Drag outside the panel to drop, Esc to cancel |
 | Switch between your light and shield or empty hand | X |
 | Change weapon | 1–6 or scroll wheel |
-| Cast and cycle spells | Q and R |
+| Cast and cycle right spells | Q and R |
+| Cast and cycle left spells | Z and V |
+| Light an arrow or put the flame out | Y |
 | Quick heal and mana tonic | F and G |
 | Open pack and loadout | Tab and I |
 | Attributes and skills | C and K |
@@ -55,16 +86,18 @@ The **PS2** panel has a live sample of the crypt. Disable **Lens distortion** to
 
 - Spend stamina for a heavier hit by sprinting into a melee attack. Guard between attacks, watch for a red enemy name, and step out of blood seals before the warning circle empties.
 - Ten ancestries and ten callings have different starting gear, attributes and abilities. Practice improves twelve skills. Each has a perk at rank 5 and a cap of 20. Every level raises a class attribute, improves your pools and gives two attribute points and one skill point.
-- Inspect weapons, armor, a shield, a ring, an amulet, a relic and a light on the Gear tab. Select a piece to change it in the 24-slot pack. A diamond marks equipped pieces. The loadout holds weapon proficiencies, quick consumables and your spellbook. The wheel and number keys switch between weapons you carry. Each family remembers the last weapon you chose. Greatswords, greataxes and archery equipment require both hands. Switch to a one-handed weapon to ready a light or shield. Sell spare gear to Edda, Ysra or Berrin. Hitting a vendor turns them against you and closes their shop.
+- Inspect weapons, armor, a shield, a ring, an amulet, a relic and a light on the Gear tab. Select a piece to change it in the 24-slot pack. A diamond marks equipped pieces. The loadout holds weapon proficiencies, quick consumables and your spellbook. The wheel and number keys switch between weapons you carry. Each family remembers the last weapon you chose. Greatswords, greataxes and archery equipment require both hands. Switch to a one-handed weapon to raise a shield. With a bow equipped, your carried light can still illuminate the room and light arrows. Sell spare gear to Edda, Ysra or Berrin. Hitting a vendor turns them against you and closes their shop.
 - Raise your guard just before a frontal hit to parry. Shields absorb more damage. Aiming a blade high, low or to the side can remove a limb, altering a foe’s movement or attacks. The Gameplay panel can hide blood and dismemberment.
 - Lower your light and crouch to slip past enemies. A plate clicks underfoot before the spikes rise. Jump, disarm them, or lure pursuers across. Water slows movement, snuffs fire and conducts lightning. Aim frost at the ground to make enemies slip. A bow shot can knock a lit torch down to start a fire.
 - Watch for cyan-lit stairs on flooded floors. Swim down for a hidden cache and watch your breath. Leave by the same steps. These dives are optional.
 - The Harrow sometimes walks a floor between wardens. It hears sprinting and fighting. Break its line of sight, hide your light and crouch before it closes in. You can leave the floor without killing it.
-- Force bolt, Cinder burst, Frost shard, Chain lightning, Healing light, Life drain and Shadow veil each have a distinct gesture and effect. A cast spends the listed mana. Recovery starts after 1.35 seconds. Life drain requires a target.
+- Force bolt, Cinder burst, Frost shard, Chain lightning, Healing light, Life drain, Shadow veil and Tidal hose each have a distinct gesture and effect. A cast spends the listed mana. Recovery starts after 1.35 seconds. Life drain requires a target. Assign the same offensive spell to both hands to trade higher mana cost for stronger attacks.
+- Hold Tidal hose to soak a target. Follow up with lightning, frost or fire. Aim water at the ground and then cast frost on the same spot within two seconds to make a temporary wall. Fire melts the wall.
+- Ready a bow and switch on your light or stand near a flame to light three arrows. Going underwater extinguishes them.
 - Take a side passage marked by gold inlay to find a bell shrine. Each of the five chapters offers one memory with a choice of rewards. Revisit memories from the Journal. Finding all five changes the ending.
 - There are 300 named items across 60 families and five tiers. Deeper floors favor stronger materials. Fire, venom, bleed, frost, shock, holy strikes, drain, mana recovery and finishing blows have different effects. All 90 inventory weapons use their own geometry in hand.
 - Wardens guard floors 4, 8, 12, 16 and 20. The first four lead to Lowtown. Rest at the inn, store spare items, visit Harl for an upgrade, or show field notes to Orin for experience. The village is a walkable market with open stalls and exterior buildings.
-- Each solo slot saves on entering a floor, every 20 seconds, and on Save & return. **Load Game** lists previous expeditions. Slot 1 reads the original native save. Each successful write keeps a previous checkpoint for recovery. Death ends only the active run. Each failed loop adds four starting health, up to twenty. Defeating Vael clears the loop bonus. Data lives under `%APPDATA%\Godot\app_userdata\Gloamdeep`.
+- Each solo slot saves on entering a floor, every 20 seconds, and on Save & return. **Load Game** lists previous expeditions. Slot 1 reads the original native save. Each successful write keeps a previous checkpoint for recovery. Death ends only the active run. Each failed loop adds four starting health, up to twenty. Defeating Vael clears the loop bonus. Linux saves normally live under `~/.local/share/godot/app_userdata/Gloamdeep`. Windows saves live under `%APPDATA%\Godot\app_userdata\Gloamdeep`.
 
 ### Online co-op
 
@@ -80,7 +113,7 @@ The host runs combat, loot and floor changes. Kills and gold from enemies are sh
 
 ### Port scope
 
-This is a native desktop remake. The original HTML is separate from this project. Browser saves, touch controls and the browser networking API do not transfer. The campaign uses twenty seeded floors, nine dungeon environments, four market stops and the Deathloop. The old town simulation, decorative home building and extended spell and quest systems have been simplified or replaced. Bodies use procedural low-poly rigs. Armor affects stats and changes the model alongside ancestry, class, face and dye. Earlier native saves retain the original room graph where possible. Start a new run for the full set of new encounters and hidden rooms.
+This is a native desktop remake. The original HTML is separate from this project. Browser saves do not transfer. The project also includes optional touch controls and an experimental Web export preset. The campaign uses twenty seeded floors, nine dungeon environments, four market stops and the Deathloop. The old town simulation, decorative home building and extended spell and quest systems have been simplified or replaced. Bodies use procedural low-poly rigs. Armor affects stats and changes the model alongside ancestry, class, face and dye. Earlier native saves retain the original room graph where possible. Start a new run for the full set of new encounters and hidden rooms.
 
 ## Development
 
@@ -95,10 +128,13 @@ This is a native desktop remake. The original HTML is separate from this project
 | `assets/sound/forge.mjs` | Node.js generator for sound effects and ambient loops. |
 | `tools/score.py` | Optional soundtrack generator using NumPy and SoundFile. Both finished tracks ship with the game. |
 
-From the project directory, substitute your Godot 4.7.2 executable for `godot`. The Windows export preset uses the matching x86-64 release template. Create a build directory before exporting.
+From the project directory, substitute your Godot 4.7.2 executable for `godot`. The Windows and Linux presets use matching x86-64 release templates. Create a build directory before exporting.
 
 ```text
 godot --headless --audio-driver Dummy --import
+godot --headless --audio-driver Dummy --script res://tests/controller.gd -- --verify
+godot --headless --audio-driver Dummy --script res://tests/pad_menu.gd -- --verify
+godot --headless --audio-driver Dummy --script res://tests/coat.gd -- --verify
 godot --headless --audio-driver Dummy --script res://tests/campaign.gd -- --verify
 godot --headless --audio-driver Dummy --script res://tests/interactions.gd -- --verify
 godot --headless --audio-driver Dummy --script res://tests/encounters.gd -- --verify
@@ -113,9 +149,11 @@ godot --headless --audio-driver Dummy --script res://world/test_loot.gd
 godot --headless --audio-driver Dummy --script res://models/test_models.gd
 godot --headless --audio-driver Dummy --script res://net/state_test.gd
 godot --headless --audio-driver Dummy --export-release Windows build/Gloamdeep.exe
+godot --headless --audio-driver Dummy --export-release Linux build/Gloamdeep.x86_64
+python tools/package_deck.py
 ```
 
-The campaign test stages encounters and skips travel to check progression, menus, save data and the ending. The co-op test runs two game instances on one computer with synthetic profiles and a simulated relay. Append `--live-relay` after `--verify` to test over the Internet. The render, showcase and model gallery scripts require a graphics display to capture previews in `.godot/`. `tests/bake_icons.gd` renders the 300 inventory models into one transparent atlas. Run it with the editor binary, a graphics display and `-- --verify` when the loot geometry changes.
+The controller tests inject gamepad events into Godot. Layouts were inspected at 1280×720 and 1280×800. Physical Deck testing is still pending. The campaign test stages encounters and skips travel to check progression, menus, save data and the ending. The co-op test runs two game instances on one computer with synthetic profiles and a simulated relay. Append `--live-relay` after `--verify` to test over the Internet. The render, showcase and model gallery scripts require a graphics display to capture previews in `.godot/`. `tests/bake_icons.gd` renders the 300 inventory models into one transparent atlas. Run it with the editor binary, a graphics display and `-- --verify` when the loot geometry changes.
 
 ### Credits
 

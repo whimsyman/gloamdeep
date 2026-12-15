@@ -110,10 +110,11 @@ func go():
 	archery.save_png(PATH+"archery.png")
 	var spellbook = Image.create_empty(1440,810,false,Image.FORMAT_RGBA8)
 	for i in 12:
-		var spell = m.RULES.SPELLS[i%7]
-		var a = m.hands("staff",0,null,{"offhand":"magic" if i<7 else "none","unarmed":i>=7,"palette":i%6})
+		var casting:bool = i<m.RULES.SPELLS.size()
+		var spell = m.RULES.SPELLS[i] if casting else "bolt"
+		var a = m.hands("staff",0,null,{"offhand":"magic" if casting else "none","unarmed":not casting,"palette":i%6})
 		cam.add_child(a)
-		m.pose(a,1,0,0.54 if i==8 else 0.0,0,0.63 if i<7 else 0,spell,0,1.0 if i>=9 else 0)
+		m.pose(a,1,0,0.54 if i==8 else 0.0,0,0.63 if casting else 0,spell,0,1.0 if i>=9 else 0)
 		await snap(spellbook,i,4,360,270)
 		a.free()
 	spellbook.save_png(PATH+"spells.png")

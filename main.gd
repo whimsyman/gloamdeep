@@ -53,19 +53,18 @@ func _ready():
 	var touch=preload("res://ui/touch.gd").new()
 	touch.app=self
 	pref.touch=touch
-	var pad_script=load("res://ui/pad.gd")
-	if pad_script!=null and pad_script.can_instantiate():
-		var pad=pad_script.new()
-		pad.app=self
-		pad.p=pref
-		pref.pad=pad
-		add_child(pad)
+	pref.pad=preload("res://ui/pad.gd").new()
+	pref.pad.app=self
+	pref.pad.p=pref
+	add_child(pref.pad)
 	for target in [menu,hud,touch]:
 		target.app=self
 		target.p=pref
 		target.size=Vector2(1280,720)
 		target.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		layer.add_child(target)
+	get_viewport().size_changed.connect(layout)
+	layout()
 	hud.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	room.opened.connect(on_opened)
 	room.joined.connect(on_joined)
@@ -82,7 +81,20 @@ func _ready():
 	audio.score(false)
 	show_page("title")
 
+func layout():
+	var extent=get_viewport().get_visible_rect().size
+	effect.size=extent
+	effect.material.set_shader_parameter("resolution",(extent*.5).round())
+	for surface in [menu,hud,pref.touch]:
+		surface.position=((extent-Vector2(1280,720))*.5).round()
+		surface.queue_redraw()
+
 func _notification(what):
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_APPLICATION_FOCUS_IN] and pref.pad:
+		pref.pad.focus(what==NOTIFICATION_APPLICATION_FOCUS_IN)
+		if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+			pref.touch._release_all()
+			if run: run.cancel_gesture()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): quit()
 	if what==NOTIFICATION_APPLICATION_FOCUS_IN and background_online:
 		restore_display()
@@ -119,6 +131,9 @@ func _process(dt):
 func show_page(page):
 	if screen=="settings": pref.save()
 	if page!=screen:
+		pref.pad.change_page()
+		pref.touch._release_all()
+		if run and screen=="play": run.cancel_gesture()
 		_wheel_slot=-1
 		for code in _buttons_down: _suppressed[code]=true
 		if page=="play":
@@ -143,8 +158,11 @@ func show_page(page):
 	if page=="codex": menu.story_index=0
 	screen=page
 	menu.wait_key=""
-	Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if page=="play" else Input.MOUSE_MODE_VISIBLE
+	cursor()
 	refresh()
+
+func cursor():
+	Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if screen=="play" else (Input.MOUSE_MODE_HIDDEN if pref.pad.active else Input.MOUSE_MODE_VISIBLE)
 
 func refresh():
 	menu.render()
@@ -153,6 +171,9 @@ func back():
 	match screen:
 		"play": show_page("pause")
 		"title": pass
+		"pad_bindings":
+			if pref.pad.learning!="": pref.pad.choose_button("")
+			else: show_page("settings")
 		"settings": show_page("pause" if run else "title")
 		"connecting","lobby":
 			room.leave()
@@ -175,7 +196,13 @@ func held(action):
 
 func _input(e):
 	if not is_inside_tree(): return
+	if e is InputEventJoypadButton or e is InputEventJoypadMotion:
+		get_viewport().set_input_as_handled()
+		pref.pad.feed(e)
+		return
 	if pref.touch!=null and pref.touch.active and screen=="play" and (e is InputEventMouseMotion or e is InputEventMouseButton) and e.device==-1: return
+	if e is InputEventMouseMotion and e.relative.length_squared()>3.0 and Engine.get_process_frames()>_capture_frame+1:
+		pref.pad.desktop(true)
 	if screen=="play" and e is InputEventMouseMotion:
 		if _capture_frame==Engine.get_process_frames() or background_online: return
 		run.look(e.screen_relative if e.screen_relative!=Vector2.ZERO else e.relative)
@@ -187,6 +214,10 @@ func _input(e):
 		_suppressed.erase(code)
 		return
 	if e.is_echo(): return
+	pref.pad.desktop()
+	if e.device!=-1 and pref.touch.active:
+		pref.touch._release_all()
+		pref.touch.active=false
 	if code not in [-4,-5]:
 		if _buttons_down.has(code):
 			if screen=="play": get_viewport().set_input_as_handled()
@@ -213,17 +244,7 @@ func _input(e):
 			_wheel_slot=-1
 			run.action("equip",code-KEY_1)
 		elif code==-4 or code==-5:
-			var now=Time.get_ticks_msec()
-			if now-_wheel_at<70: return
-			var current=_wheel_slot if _wheel_slot>=0 and now-_wheel_at<350 else run.h.wpn
-			_wheel_at=now
-			for i in range(1,7):
-				var j=posmod(current+i*(1 if code==-5 else -1),6)
-				if R.weapon_in_pack(run.h,j)>=0:
-					if j!=current:
-						_wheel_slot=j
-						run.action("equip",j)
-					break
+			cycle_weapon(1 if code==-5 else -1,true)
 		else:
 			var cmd=pref.keys.find_key(code)
 			if cmd and cmd not in ["Sneak","Forward","Back","Left","Right","Block"]: run.press(cmd)
@@ -243,6 +264,19 @@ func _input(e):
 		else:
 			idx=posmod(idx+(1 if code==KEY_DOWN else -1),menu.title_buttons.size())
 			menu.title_buttons[idx].get_parent().grab_focus()
+
+func cycle_weapon(step,wheel=false):
+	var now=Time.get_ticks_msec()
+	if wheel and _wheel_slot>=0 and now-_wheel_at<70: return
+	var current=_wheel_slot if _wheel_slot>=0 and now-_wheel_at<350 else run.h.wpn
+	_wheel_at=now
+	for i in range(1,7):
+		var j=posmod(current+i*step,6)
+		if R.weapon_in_pack(run.h,j)>=0:
+			if j!=current:
+				_wheel_slot=j
+				run.action("equip",j)
+			break
 
 func new_game(multiplayer_game):
 	mode="host" if multiplayer_game else "solo"
@@ -402,7 +436,7 @@ func on_packet(id,data):
 		elif data.get("type")=="denied":
 			room.leave()
 			on_error(data.reason)
-		elif data.get("type")=="state" and data.actors.has(room.my_id):
+		elif data.get("type")=="state" and Checkpoint.valid_state(data,room.my_id):
 			data.seen=progress.guest_map(data)
 			launch(data)
 

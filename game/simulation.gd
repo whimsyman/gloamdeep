@@ -38,6 +38,11 @@ func pop():
 	for a in actors.values():
 		a.chest=-1
 		a.shop=-1
+		a.cd_l=0.0
+		a.hose_t=0.0
+		a.erase("hose_pt")
+		a.slick=false
+		a.slip_t=0.0
 	mobs.clear()
 	sigils.clear()
 	ward = depth%4==0 and not town
@@ -151,9 +156,17 @@ func tick(dt):
 	for id in actors:
 		var a = actors[id]
 		if a.hp<=0: continue
-		for k in ["rest","stealth","cd","haste","parry","riposte","noise","stagger"]: a[k] = maxf(0,a[k]-dt)
+		for k in ["rest","stealth","cd","cd_l","haste","parry","riposte","noise","stagger"]: a[k] = maxf(0,a[k]-dt)
+		var water=world.water_depth(a.pos)
+		var depth_under=world.floor_y(a.pos)+water-a.pos.y
+		a.wet=water>.07 and depth_under>.07
+		a.swimming=water>1.25 and depth_under>1.25
+		if a.swimming:
+			a.guard=false
+			a.sneak=false
+			a.sprint=false
 		var iced=on_ice(a.pos)
-		var slick=(iced or shallow_water(a.pos)) and not a.swimming
+		var slick=(iced or (a.wet and water<.45)) and not a.swimming
 		a.slick=slick
 		if slick and a.get("sprint",false) and a.stagger<=0:
 			a.slip_t=a.get("slip_t",0.0)+dt
@@ -168,11 +181,12 @@ func tick(dt):
 		else: a.slip_t=maxf(0.0,a.get("slip_t",0.0)-dt*2)
 		if a.get("coat","")!="":
 			a.coat_t=a.get("coat_t",0.0)-dt
-			if a.coat=="fire" and flame_near(a.pos): a.coat_t=maxf(a.coat_t,5.0)
+			if a.coat=="fire":
+				if a.swimming: a.coat_t=0.0
+				elif a.coat_t<5.0 and flame_near(a.pos): a.coat_t=5.0
 			if a.coat_t<=0:
 				event(id,"The coating on your arrows is spent" if a.coat!="fire" else "The flame on your arrow gutters out")
-				a.coat=""
-				a.coat_n=0
+				R.clear_coat(a)
 		a.hose_t=maxf(0.0,a.get("hose_t",0.0)-dt)
 		a.hurt = maxf(0,a.hurt-dt*2.1)
 		a.attack = maxf(0,a.attack-dt*2.4)
@@ -191,10 +205,7 @@ func tick(dt):
 		a.guard_recovery=maxf(0,a.get("guard_recovery",0.0)-dt)
 		a.brace=a.guard
 		if not a.guard: a.parry=0.0
-		var depth_under=world.floor_y(a.pos)+world.water_depth(a.pos)-a.pos.y
-		a.wet=depth_under>.07
-		a.swimming=depth_under>1.25
-		if depth_under>1.52:
+		if a.swimming and depth_under>1.52:
 			a.breath=maxf(0,a.breath-dt)
 			if a.breath<=0 and floori(trap_clock)!=floori(trap_clock-dt): hurt(id,7,"splash")
 		else: a.breath=minf(18,a.breath+dt*5)
@@ -281,7 +292,7 @@ func think(m,dt):
 			if not m.angry and dist>2 and not a.sprint and a.noise<=0:
 				var view=Vector3(sin(m.yaw),0,cos(m.yaw))
 				if view.dot(m.pos.direction_to(a.pos))<-.25: reach*=.59
-			var spotted=dist<reach and world.clear(m.pos,a.pos)
+			var spotted=dist<reach and world.clear(m.pos,a.pos) and not walled(m.pos,a.pos)
 			var audible=(a.noise>0 or a.sprint) and dist<7.4
 			if m.kind=="harrow":
 				audible=(a.noise>0 or a.sprint) and dist<21
@@ -345,7 +356,7 @@ func think(m,dt):
 	var lost=m.get("lost",[])
 	var ranged = m.kind in ["imp","king","bogqueen","wraith","cinderlord","toad","plague"] and "right_arm" not in lost
 	var reach = 7.8 if ranged else (2.18 if m.boss else 1.52)
-	var line = world.clear(m.pos,a.pos)
+	var line=world.clear(m.pos,a.pos) and not walled(m.pos,a.pos)
 	m.yaw = atan2(a.pos.x-m.pos.x,a.pos.z-m.pos.z)
 	if m.wind>0:
 		m.wind -= dt
@@ -354,8 +365,9 @@ func think(m,dt):
 			m.atk=.76
 			m.cd = .56 if m.rage else (.82 if m.boss else (1.37 if ranged else .98))
 			var landing=m.get("aim",a.pos) if ranged else a.pos
-			if ranged: event("","","",{"ray":[m.pos+Vector3.UP*1.28,landing+Vector3.UP*1.12,"fire"]})
-			if m.kind in ["plague","cinderlord"]: field_at("",landing,"fire",4+depth*.25)
+			if ranged and world.clear(m.pos,landing) and not walled(m.pos,landing):
+				event("","","",{"ray":[m.pos+Vector3.UP*1.28,landing+Vector3.UP*1.12,"fire"]})
+				if m.kind in ["plague","cinderlord"]: field_at("",landing,"fire",4+depth*.25)
 			if dist<reach+.19 and line and flat(landing,a.pos)<1.15 and absf(m.pos.y-a.pos.y)<(4.0 if ranged else 1.75):
 				var force=m.power*(1.25 if m.rage else 1.0)
 				for limb in ["left_arm","right_arm"]:
@@ -397,10 +409,15 @@ func move_enemy(m,delta):
 			break
 
 func walled(from,to):
+	var start=Vector2(from.x,from.z)
+	var end=Vector2(to.x,to.z)
+	if start.is_equal_approx(end): return false
 	for f in hazards:
-		if f.kind=="icewall":
-			var d=flat(f.pos,to)
-			if d<f.radius and d<flat(f.pos,from): return true
+		if f.kind!="icewall": continue
+		var center=Vector2(f.pos.x,f.pos.z)
+		var closest=Geometry2D.get_closest_point_to_segment(center,start,end)
+		# Permit a character caught in the initial formation to move out.
+		if center.distance_to(closest)<minf(f.radius,start.distance_to(center))-.001: return true
 	return false
 
 func mob_name(m):
@@ -437,6 +454,7 @@ func hurt(id,power,sound="hurt",origin=null,enemy_actor=null):
 	if a.hp<=0:
 		a.guard=false
 		a.draw=0.0
+		R.clear_coat(a)
 		if online or actors.size()>1: death_cache(a)
 		event("",a.tag+" has fallen","roar")
 
@@ -478,7 +496,7 @@ func find_target(a,reach=2.75,arc=.66):
 			var y=atan2(m.pos.y+torso-a.pos.y-(1.08 if a.sneak else 1.45),len)
 			if absf(y-a.pitch)>.16+atan2(1.12,len): continue
 		var rating = d.length()*(1.4-f)
-		if d.length()<=reach and (d.length()<.66 or f>=arc) and rating<closest and world.clear(a.pos,m.pos):
+		if d.length()<=reach and (d.length()<.66 or f>=arc) and rating<closest and world.clear(a.pos,m.pos) and not walled(a.pos,m.pos):
 			closest=rating
 			found=i
 	return found
@@ -490,40 +508,46 @@ func on_ice(pos):
 
 func shallow_water(pos):
 	var w=world.water_depth(pos)
-	return w>.07 and w<.45
+	return w>.07 and w<.45 and pos.y<world.floor_y(pos)+w-.07
 
-const WOOD=["bench","chair","throne","book"]
+const WOOD=["bench","chair","throne","book","shelf","table"]
 
 func ignite_wood(id,i):
-	if burning_feats.has(i) or feature_states[i]<=0: return
+	if i<0 or i>=world.features.size() or burning_feats.has(i) or feature_states[i]<=0: return
 	var f=world.features[i]
-	burning_feats[i]={"t":4.5+randf()*1.5,"id":id}
+	if f.kind not in WOOD: return
+	burning_feats[i]={"t":4.5+rng.randf()*1.5,"id":id}
 	fx("fire",f.base+Vector3.UP*.9,"ignite")
 	event("","The wood catches fire","ignite",{"at":f.base})
 
 func process_burning(dt):
+	for i in burning_feats.keys():
+		if i<0 or i>=world.features.size() or world.features[i].kind not in WOOD or feature_states[i]<=0:
+			burning_feats.erase(i)
 	burn_scan-=dt
 	if burn_scan<=0.0:
 		burn_scan=.45
+		if hazards.is_empty() and burning_feats.is_empty() and not objects.any(func(o):return o.has("burn")): return
 		# fire spreads to nearby wood
 		for i in world.features.size():
 			var f=world.features[i]
 			if f.kind not in WOOD or feature_states[i]<=0 or burning_feats.has(i): continue
 			for h in hazards:
-				if h.kind=="fire" and flat(h.pos,f.base)<h.radius+.9:
+				if h.kind=="fire" and flat(h.pos,f.base)<h.radius+.9 and world.clear(h.pos,f.base,i):
 					ignite_wood(h.id,i)
 					break
 		for o in objects:
 			if o.kind=="barrel" and not o.used and not o.has("burn"):
 				for h in hazards:
-					if h.kind=="fire" and flat(h.pos,o.pos)<h.radius+.8:
-						o.burn=3.0+randf()*1.5
+					if h.kind=="fire" and flat(h.pos,o.pos)<h.radius+.8 and world.clear(h.pos,o.pos):
+						o.burn=3.0+rng.randf()*1.5
+						o.burn_owner=h.id
 						fx("fire",o.pos+Vector3.UP*.5,"ignite")
 						break
 		for i in burning_feats.keys():
 			var f=world.features[i]
-			fx("fire",f.base+Vector3.UP*(.5+randf()*.8),"")
-			if hazards.size()<14 and randf()<.4: field_at(burning_feats[i].id,f.base+Vector3(randf()-.5,0,randf()-.5)*.6,"fire",2+depth*.4,.3)
+			fx("fire",f.base+Vector3.UP*(.5+rng.randf()*.8),"")
+			if hazards.size()<14 and rng.randf()<.4: field_at(burning_feats[i].id,f.base+Vector3(rng.randf()-.5,0,rng.randf()-.5)*.6,"fire",2+depth*.4,.3)
 		for o in objects:
 			if o.has("burn") and not o.used: fx("fire",o.pos+Vector3.UP*.5,"")
 	for i in burning_feats.keys():
@@ -533,24 +557,47 @@ func process_burning(dt):
 			feature_states[i]=0
 			world.update_features(feature_states,0.0)
 			fx("break_wood",f.base+Vector3.UP*.5,"collapse")
+			if f.kind=="book" and actors.has(burning_feats[i].id): discovery(burning_feats[i].id)
 			burning_feats.erase(i)
 	for o in objects:
 		if o.has("burn") and not o.used:
 			o.burn-=dt
 			if o.burn<=0.0:
-				var who=me if actors.has(me) else ""
-				if who!="":
-					fx("break_wood",o.pos+Vector3.UP*.4,"collapse")
-					loot(who,o)
+				var who=o.get("burn_owner",me)
+				if not actors.has(who) or actors[who].hp<=0: who=me
+				if actors.has(who) and actors[who].hp>0: loot(who,o)
+				else: o.used=true
 				o.erase("burn")
+				o.erase("burn_owner")
 
 func flame_near(pos):
 	for f in hazards:
-		if f.kind=="fire" and flat(f.pos,pos)<f.radius+.7: return true
+		if f.kind=="fire" and flat(f.pos,pos)<f.radius+.7 and world.clear(pos,f.pos) and not walled(pos,f.pos): return true
 	for i in world.features.size():
 		var f=world.features[i]
-		if f.kind in ["torch","sconce"] and (f.kind=="sconce" or feature_states[i]>0) and flat(f.pos,pos)<2.4: return true
+		if f.kind in ["torch","sconce"] and feature_states[i]>0 and flat(f.pos,pos)<2.4 and world.clear(pos,f.pos,i) and not walled(pos,f.pos): return true
 	return false
+
+func extinguish(at):
+	var steam=false
+	for j in range(hazards.size()-1,-1,-1):
+		var field=hazards[j]
+		if field.kind=="fire" and flat(field.pos,at)<field.radius+.6:
+			hazards.remove_at(j)
+			steam=true
+	for j in burning_feats.keys():
+		if j<0 or j>=world.features.size():
+			burning_feats.erase(j)
+			continue
+		if flat(world.features[j].base,at)<1.8:
+			burning_feats.erase(j)
+			steam=true
+	for o in objects:
+		if o.has("burn") and flat(o.pos,at)<1.8:
+			o.erase("burn")
+			o.erase("burn_owner")
+			steam=true
+	if steam: fx("steam",at,"splash")
 
 func coat_arrow(id):
 	var a=actors[id]
@@ -558,33 +605,27 @@ func coat_arrow(id):
 		event(id,"Ready a bow to light an arrow")
 		return
 	if a.get("coat","")=="fire":
-		a.coat=""
-		a.coat_n=0
+		R.clear_coat(a)
 		event(id,"You let the flame die")
 	elif a.get("coat","")!="":
 		event(id,"Your arrows are already coated")
-	elif a.light or flame_near(a.pos):
+	elif a.swimming:
+		event(id,"Surface before lighting your arrows")
+	elif R.burning(a) or flame_near(a.pos):
 		a.coat="fire"
 		a.coat_n=3
 		a.coat_t=14.0
 		fx("fire",a.pos+Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*.45+Vector3.UP*1.15,"ignite")
 		event(id,"You touch an arrow to the flame   •   3 shots","ignite")
-	else: event(id,"Light a torch (X) or stand by a flame")
+	else: event(id,"Raise your light or stand by a flame")
 
 func cast_hand(id,hand):
 	var a=actors[id]
-	var right=a.spell
-	var left=a.get("spell_l",-1)
-	var use=right if hand=="R" else left
+	var use=a.spell if hand=="R" else a.spell_l
 	if use<0 or use not in a.spells:
-		event(id,"Nothing in your left hand")
+		event(id,"Nothing in your left hand" if hand=="L" else "Spell unavailable")
 		return
-	if a.get("last_hand","")!=hand: a.cd=0.0
-	a.other_spell=left if hand=="R" else right
-	a.spell=use
-	strike(id,true)
-	a.spell=right
-	a.last_hand=hand
+	strike(id,true,hand)
 
 func next_left(id):
 	var a=actors[id]
@@ -610,11 +651,11 @@ func ice_wall(id,pos):
 
 func spell_combo(id,m,s,damage):
 	var a=actors[id]
-	var wet=m.get("wet",0.0)>0.0
+	var wet=soaked(m)
 	match s:
 		7:
 			m.wet=8.0
-			if m.get("ticks",0)>0:
+			if m.get("ticks",0)>0 and m.get("dot_kind","")=="fire":
 				m.ticks=0
 				fx("steam",m.pos+Vector3.UP*.9,"splash")
 			if not m.boss: m.push=a.pos.direction_to(m.pos).slide(Vector3.UP)*1.9
@@ -634,30 +675,29 @@ func spell_combo(id,m,s,damage):
 		3:
 			if wet:
 				damage=roundi(damage*1.6)
-				for b in mobs:
-					if b!=m and b.hp>0 and b.get("wet",0.0)>0.0 and flat(m.pos,b.pos)<7.0 and world.clear(b.pos,m.pos):
-						b.stun=maxf(b.stun,1.6)
-						event("","","arc",{"at":b.pos})
-						event("","","",{"ray":[m.pos+Vector3.UP,b.pos+Vector3.UP,"thunder"]})
-						hit(id,b,roundi(damage*.7),false)
 		1:
 			if wet:
 				m.wet=0.0
 				damage=roundi(damage*.6)
 				fx("steam",m.pos+Vector3.UP*.9,"splash")
 				for b in mobs:
-					if b!=m and b.hp>0 and flat(m.pos,b.pos)<3.0:
+					if b!=m and b.hp>0 and flat(m.pos,b.pos)<3.0 and world.clear(m.pos,b.pos) and not walled(m.pos,b.pos):
 						b.stun=maxf(b.stun,.8)
 						hit(id,b,roundi(damage*.5),false)
 				event(id,"Scalding steam","splash")
 	return damage
 
-func strike(id,magic):
+func soaked(m):
+	return m.get("wet",0.0)>0.0 or world.water_depth(m.pos)>.12
+
+func strike(id,magic,hand="R"):
 	var a = actors[id]
-	if a.cd>(.018 if id==me else .045): return
+	var left_hand=magic and hand=="L"
+	var timer="cd_l" if left_hand else "cd"
+	if a[timer]>(.018 if id==me else .045): return
 	var w = a.wpn
-	var s = a.spell
-	var twin = magic and s==a.get("other_spell",-2) and s not in [4,6]
+	var s = a.spell_l if left_hand else a.spell
+	var twin = magic and R.twin(a,s)
 	var ranged = magic or w in [3,5]
 	if a.guard or a.stagger>0: return
 	var reach=18.0 if ranged else (3.18 if R.two_handed(a) else (2.72 if "weapon" in a.worn else 1.9))
@@ -665,8 +705,8 @@ func strike(id,magic):
 	var contact=aim(a,reach)
 	if i>=0 and contact.dist+.18<flat(a.pos,mobs[i].pos): i=-1
 	if magic and s not in a.spells: return
-	var spend = R.cost(a)*(1.5 if twin else 1.0)
 	if magic:
+		var spend=R.cost(a,s)
 		if a.mp<spend:
 			event(id,"Not enough mana")
 			return
@@ -676,7 +716,8 @@ func strike(id,magic):
 		a.mp -= spend
 		a.mana_wait=1.35
 		a.cast=1.0
-		a.cd=.22 if s==7 else (.3 if twin else .65)
+		a[timer]=R.cast_gap(a,s)
+		a.last_hand=hand
 		event(id,"",R.sound(s))
 		if s==4:
 			for ally in actors.values():
@@ -701,36 +742,39 @@ func strike(id,magic):
 	var end=contact.point if i<0 else mobs[i].pos+Vector3.UP*(.42 if mobs[i].kind in ["crawler","rat","spider","leech"] else 1.05)
 	if ranged:
 		var eye=a.pos+Vector3.UP*(1.08 if a.sneak else 1.45)
-		var side=-.21 if magic else .21
+		var side=-.21 if left_hand else .21
 		var offset=Vector3(side,-.115,-.52)
-		if w==5 and not magic and a.worn.get("weapon",15)%60!=17:
+		if w==5 and not magic and a.worn.get("weapon",15)%Catalog.PER_TIER!=17:
 			# A fully drawn shaft meets the reticle on the optical axis.
 			offset=Vector3(0,-.011,-.53)
 		var muzzle=eye+offset.rotated(Vector3.RIGHT,a.pitch).rotated(Vector3.UP,a.yaw)
-		event("","","",{"ray":[muzzle,end,R.SPELLS[s] if magic else ("fire" if coat=="fire" else ("frost" if coat=="frost" else R.WEAPONS[w]))]})
+		event("","","",{"ray":[muzzle,end,R.SPELLS[s] if magic else (coat if coat!="" else R.WEAPONS[w])]})
 	if magic and s==7:
 		a.hose_pt=end
 		a.hose_t=2.2
-		for j in range(hazards.size()-1,-1,-1):
-			if hazards[j].kind=="fire" and flat(hazards[j].pos,end)<hazards[j].radius+.6:
-				hazards.remove_at(j)
-				fx("steam",end,"splash")
-	if magic and s in [1,2,3]:
+		extinguish(end)
+	var steam=magic and s==1 and i>=0 and soaked(mobs[i])
+	if magic and s in [1,2,3] and not steam and (i>=0 or contact.kind!="icewall"):
 		var at=end
 		if i<0 and a.pitch>=-.12 and contact.kind in ["wall","air"]: at=a.pos+Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*minf(4.6,contact.dist)
 		if contact.kind=="feature" and i<0: at=at.move_toward(a.pos,.58)
-		if s==2 and a.get("hose_t",0.0)>0.0 and flat(end,a.get("hose_pt",end))<3.5:
+		if s==2 and i<0 and a.get("hose_t",0.0)>0.0 and flat(end,a.get("hose_pt",end))<3.5:
 			ice_wall(id,a.hose_pt)
 			a.hose_t=0.0
 		field_at(id,at,["","fire","ice","shock"][s],3+a.stats[3]*.7+a.rank[8],1.35 if twin else 1.0)
 	if coat!="":
 		a.coat_n-=1
 		if a.coat_n<=0:
-			a.coat=""
-			a.coat_t=0.0
+			R.clear_coat(a)
 			event(id,"Your arrows are plain again")
 	if i<0:
 		if magic and s==7: return
+		if contact.kind=="icewall":
+			if (magic and s==1) or coat=="fire":
+				hazards.remove_at(contact.key)
+				fx("steam",contact.point,"splash")
+			else: fx("frost",contact.point,"ice")
+			return
 		if coat!="" and contact.kind in ["wall","feature","object"]:
 			var spot=contact.point.move_toward(a.pos,.58)
 			if coat=="fire": field_at(id,spot,"fire",3+depth*.6,.3)
@@ -746,6 +790,8 @@ func strike(id,magic):
 	var damage = R.atk(a)
 	if magic:
 		damage = [10,16,12,14,0,9,0,3][s]+a.stats[3]*2+2*a.rank[8]+a.level
+		# Tidal hose pulses three times as often as a bolt and primes combos.
+		if s==7: damage=3+roundi(a.stats[3]*.35+a.rank[8]*.5+a.level*.25)
 		grow(id,8,1)
 		if a.rank[8]>=5: damage=roundi(damage*1.12)
 		if s==2: m.slow=4.0
@@ -780,6 +826,7 @@ func strike(id,magic):
 				"fire","venom","bleed":
 					m.dot=item.tier+1
 					m.ticks={"fire":2,"venom":4,"bleed":3}[item.effect]
+					m.dot_kind=item.effect
 					m.delay=.38
 					m.source=id
 				"lifesteal": a.hp=minf(R.hp(a),a.hp+item.tier)
@@ -792,30 +839,35 @@ func strike(id,magic):
 				"frost": m.slow=3.0
 	match coat:
 		"fire":
+			m.dot_kind="fire"
 			m.dot=2+int(depth/4)
 			m.ticks=4
 			m.delay=.38
 			m.source=id
 			fx("fire",m.pos+Vector3.UP*1.0,"ignite")
 		"venom":
+			m.dot_kind="venom"
 			m.dot=2+int(depth/5)
 			m.ticks=7
 			m.delay=.38
 			m.source=id
-			fx("heal",m.pos+Vector3.UP*1.0)
+			fx("venom",m.pos+Vector3.UP*1.0)
 		"frost":
 			m.slow=maxf(m.slow,4.5)
 			field_at(id,m.pos,"ice",3+depth*.4,.45)
 			fx("frost",m.pos+Vector3.UP*.9,"ice")
-	if magic and s in [1,3] or not magic and w==1:
+	if (magic and s in [1,3] and not steam) or (not magic and w==1):
 		var left=2
 		for b in mobs:
-			if b!=m and b.hp>0 and flat(m.pos,b.pos)<(4 if s==3 and magic else 2.25) and world.clear(b.pos,m.pos):
+			if b==m or b.hp<=0: continue
+			var conductive=magic and s==3 and soaked(m) and soaked(b)
+			var radius=7.0 if conductive else (4.0 if s==3 and magic else 2.25)
+			if flat(m.pos,b.pos)<radius and world.clear(b.pos,m.pos) and not walled(b.pos,m.pos):
 				if magic and s==3:
-					b.stun=1.1
+					b.stun=maxf(b.stun,1.6 if conductive else 1.1)
 					event("","","arc",{"at":b.pos})
 					event("","","",{"ray":[end,b.pos+Vector3.UP,"thunder"]})
-				hit(id,b,roundi(damage*.63),false)
+				hit(id,b,roundi(damage*(.7 if conductive else .63)),false)
 				left-=1
 				if left==0: break
 	if magic and s==3: m.stun=1.1
@@ -902,7 +954,7 @@ func nearby(a,merchant=false):
 	for i in objects.size():
 		var o=objects[i]
 		if o.used or o.get("hostile",false): continue
-		if o.has("panel") and feature_states[o.panel]>0: continue
+		if o.has("panel") and (o.panel<0 or o.panel>=feature_states.size() or feature_states[o.panel]>0): continue
 		if merchant and o.kind not in ["merchant","pedlar","herbalist"]: continue
 		var line=(o.pos-a.pos).slide(Vector3.UP)
 		var dist=line.length()
@@ -921,14 +973,14 @@ func nearby(a,merchant=false):
 			var tolerance=atan2(1.16 if tall else .84,dist)+.15
 			if pitch>tolerance: continue
 			score=dist*.14+side/width+pitch*.53
-		if score<best and world.clear(a.pos,o.pos):
+		if score<best and world.clear(a.pos,o.pos) and not walled(a.pos,o.pos):
 			best=score
 			selected=i
 	return selected
 
 func fallen(a):
 	for id in actors:
-		if actors[id].hp<=0 and flat(a.pos,actors[id].pos)<2.75 and world.clear(a.pos,actors[id].pos):
+		if actors[id].hp<=0 and a.pos.distance_to(actors[id].pos)<2.75 and world.clear(a.pos,actors[id].pos) and not walled(a.pos,actors[id].pos):
 			return id
 	return ""
 
@@ -1033,7 +1085,7 @@ func take_chest(id,code,wide=false):
 	var all_items=not wide and slot==9
 	if idx!=a.chest or idx<0 or idx>=objects.size(): return
 	var o=objects[idx]
-	if o.used or o.kind!="chest" or not o.has("contents") or o.pos.distance_to(a.pos)>3.2 or (a.pos.y-o.pos.y>1.15 and world.water_depth(o.pos)>2.5) or not world.clear(a.pos,o.pos):
+	if o.used or o.kind!="chest" or not o.has("contents") or o.pos.distance_to(a.pos)>3.2 or (a.pos.y-o.pos.y>1.15 and world.water_depth(o.pos)>2.5) or not world.clear(a.pos,o.pos) or walled(a.pos,o.pos):
 		event(id,"Chest unavailable","",{"page":"play"})
 		return
 	if not all_items and (slot>=o.contents.size() or o.contents[slot]<0): return
@@ -1129,7 +1181,7 @@ func act(id,cmd,i=0):
 		"pickup":
 			if i<objects.size():
 				var o=objects[i]
-				if o.kind in ["potion","coin"] and not o.used and a.pos.distance_to(o.pos)<1.15 and world.clear(a.pos,o.pos): loot(id,o)
+				if o.kind in ["potion","coin"] and not o.used and a.pos.distance_to(o.pos)<1.15 and world.clear(a.pos,o.pos) and not walled(a.pos,o.pos): loot(id,o)
 		"move_item":
 			var src=i/100
 			var dest=i%100
@@ -1155,7 +1207,7 @@ func act(id,cmd,i=0):
 				msg="Memory restored   •   "+Catalog.item(key).name
 			event(id,msg,"secret",{"page":"play"})
 		"Offhand":
-			if R.two_handed(a):
+			if R.two_handed(a) and a.wpn!=5:
 				event(id,"Both hands are occupied")
 				return
 			a.light=not a.light
@@ -1214,6 +1266,9 @@ func act(id,cmd,i=0):
 			if i<a.items.size(): use_loot(id,i,cmd)
 		"spell":
 			if i in a.spells: a.spell=i
+		"spell_l":
+			if i==R.SPELLS.size(): a.spell_l=-1
+			elif i in a.spells: a.spell_l=i
 		"buy":
 			if i<8: buy(id,i)
 		"Signal": event("",a.tag+"   •   Rally on me!","bell",{"ping":a.pos})
@@ -1244,7 +1299,7 @@ func use_loot(id,i,cmd):
 				a.hp=minf(a.hp,R.hp(a))
 				a.mp=minf(a.mp,R.mp(a))
 			var dest=a.pos+Vector3.FORWARD.rotated(Vector3.UP,a.yaw)*1.17
-			prop("drop",dest if world.clear(a.pos,dest) else a.pos)
+			prop("drop",dest if world.clear(a.pos,dest) and not walled(a.pos,dest) else a.pos)
 			objects[-1].item=key
 			add_prop(objects[-1])
 		R.remove_item(a,i)
@@ -1252,7 +1307,7 @@ func use_loot(id,i,cmd):
 	var slot=R.slot_for(item)
 	if slot!="" and cmd!="expend":
 		if slot=="weapon" and equipped: a.draw=0.0
-		if not equipped and slot in ["shield","light"] and R.two_handed(a):
+		if not equipped and R.two_handed(a) and (slot=="shield" or (slot=="light" and a.wpn!=5)):
 			event(id,"Choose a one-handed weapon first")
 			return
 		if slot in a.worn:
@@ -1297,9 +1352,10 @@ func use_loot(id,i,cmd):
 			a.coat="venom" if item.effect=="coat_venom" else "frost"
 			a.coat_n=n
 			a.coat_t=90.0
-			fx("heal" if a.coat=="venom" else "frost",a.pos+Vector3.UP*.9,"drink")
+			fx("venom" if a.coat=="venom" else "frost",a.pos+Vector3.UP*.9)
 			event(id,"Arrows coated in "+("venom" if a.coat=="venom" else "rime")+"   •   "+str(n)+" shots","drink")
 			R.remove_item(a,i)
+			grow(id,11,1)
 			return
 		"fire":
 			fx("fire",a.pos+Vector3.UP*.53,"ignite")
@@ -1316,7 +1372,7 @@ func modify(a,item,signum):
 				a.wpn=R.WEAPONS.find(item.base)
 				a.quick[a.wpn]=item.id
 				a.draw=0.0
-				if R.hands_needed(item)==2:
+				if R.hands_needed(item)==2 and a.wpn!=5:
 					a.worn.erase("light")
 				if R.hands_needed(item)==2 and "shield" in a.worn:
 					modify(a,Catalog.item(a.worn.shield),-1)
@@ -1410,7 +1466,7 @@ func interaction(a):
 		if feature_states[i]<=0 or f.kind not in INTERACT: continue
 		var d=(f.pos-a.pos).slide(Vector3.UP)
 		if d.length()>=distance or (front.dot(d.normalized())<.86 and d.length()>.66): continue
-		if world.clear(a.pos,f.pos,i):
+		if world.clear(a.pos,f.pos,i) and not walled(a.pos,f.pos):
 			distance=d.length()
 			obj=-i-2
 	return obj
@@ -1556,9 +1612,23 @@ func aim(a,reach):
 			break
 		step+=.24
 	var hit_data={"kind":"wall" if wall<reach else "air","dist":wall,"point":eye+forward*wall+Vector3.UP*(wall*slope)}
+	# The ice wall's footprint is circular. Stop rays at its near edge, so
+	# both spells and arrows hit the ice before any props behind it.
+	for i in hazards.size():
+		var field=hazards[i]
+		if field.kind!="icewall": continue
+		var offset=(field.pos-eye).slide(Vector3.UP)
+		var along=offset.dot(forward)
+		if along<=0: continue
+		var gap=field.radius*field.radius-(offset-forward*along).length_squared()
+		if gap<=0: continue
+		var contact=maxf(.0,along-sqrt(gap))
+		if contact>=hit_data.dist: continue
+		hit_data={"kind":"icewall","key":i,"dist":contact,"point":eye+forward*contact+Vector3.UP*(contact*slope)}
 	for i in world.features.size():
 		if feature_states[i]<=0: continue
 		var f=world.features[i]
+		if f.kind=="arch": continue
 		var diff=(f.pos-eye).slide(Vector3.UP)
 		var along=diff.dot(forward)
 		if along<0 or along>hit_data.dist+.28: continue
@@ -1567,7 +1637,7 @@ func aim(a,reach):
 		var rise=eye.y+slope*along-f.base.y
 		if f.kind=="torch" and absf(rise-1.62)>.55: continue
 		if f.kind!="torch" and rise>f.size.y+.63: continue
-		if not world.clear(a.pos,f.pos,i): continue
+		if not world.clear(a.pos,f.pos,i) or walled(a.pos,f.pos): continue
 		hit_data={"kind":"feature","key":i,"point":f.pos if f.kind in ["torch","sconce"] else f.pos+Vector3.UP*clampf(rise,.12,f.size.y),"dist":along}
 	for i in objects.size():
 		var o=objects[i]
@@ -1602,6 +1672,7 @@ func impact(id,data,damage,bow):
 			if o.kind=="barrel":
 				if bow and data.get("coat","")=="fire":
 					o.burn=2.0
+					o.burn_owner=id
 					fx("fire",point,"ignite")
 					return
 				loot(id,o)
@@ -1680,7 +1751,7 @@ func merchants(dt):
 		var a=actors[o.target]
 		var d=flat(a.pos,o.pos)
 		if d>18 or a.stealth>0: continue
-		var direct=world.clear(o.pos,a.pos)
+		var direct=world.clear(o.pos,a.pos) and not walled(o.pos,a.pos)
 		o.yaw=atan2(a.pos.x-o.pos.x,a.pos.z-o.pos.z)
 		if o.wind>0:
 			o.wind-=dt

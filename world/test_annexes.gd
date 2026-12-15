@@ -11,6 +11,7 @@ func check():
 	var level=Dungeon.new()
 	root.add_child(level)
 	_stairs(level)
+	_carpet(level)
 	var vault_sizes: Dictionary={}
 	var triggers: Dictionary={}
 	var count:=0
@@ -98,6 +99,24 @@ func _stairs(level):
 				assert(_surface(geometry,at,Vector3.UP))
 	maker.free()
 	print("All four staircase orientations sealed from 3 to 9 steps")
+
+func _carpet(level):
+	level.generate(23948,1)
+	var cell:=Vector2i(0,-8)
+	var p:Vector3=level.center(cell)
+	var h:float=level.ceiling_y(cell)-p.y
+	var geometry=Geometry.new()
+	var maker=Masonry.new()
+	maker._level=level
+	maker._name="Crypts"
+	var id:int=level._room_at[cell]
+	maker._tile(geometry,p,h,true,id,0,Vector3.ZERO,cell)
+	maker._dress(geometry,cell,p,h,id,true)
+	var count:=0
+	for i in range(0,geometry._verts.size(),4):
+		if geometry._texture[i].x==Masonry.Tiles.CARPET: count+=1
+	assert(count==1,"The entry runner and banquet carpet must not overlap")
+	maker.free()
 
 func _surface(g,pt,normal):
 	for i in range(0,g._verts.size(),4):

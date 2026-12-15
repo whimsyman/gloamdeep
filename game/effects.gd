@@ -1,6 +1,7 @@
 extends Node3D
 ## Local, short-lived visuals. The host replicates world positions and times only.
 const COLORS={
+	"venom":"97cd52",
 	"seal":"ed3d24","fire":"ff772c","frost":"9edcfa","ice":"88bbd0","thunder":"d5b6ff","shock":"caa0fd",
 	"drain":"df3654","shadow":"9879cd","heal":"ccdf8b","bolt":"78e7cf","staff":"c9a9df",
 	"bow":"e9d4a6","steam":"b9c8bf","blood":"91211e","sever":"8b161c","bone":"dad0b1",
@@ -53,7 +54,7 @@ func burst(kind,at):
 	var debris=kind in ["bone","sever","wood","shatter"]
 	var rise=kind in ["fire","heal","steam","shadow"]
 	var flash=kind in ["metal","fire","bolt","thunder","frost","heal","shadow","drain"]
-	if kind in ["blood","drain","fire","heal","shadow","frost","splash"]:
+	if kind in ["blood","drain","fire","heal","shadow","frost","splash","venom"]:
 		shard=PrismMesh.new()
 		shard.size=Vector3(.035,.168 if kind=="frost" else .053,.036)
 	else:
@@ -90,7 +91,7 @@ func burst(kind,at):
 
 func flat_far(at):
 	var cam=get_viewport().get_camera_3d()
-	return cam and at.distance_squared_to(cam.global_position)>1300
+	return not cam or at.distance_squared_to(cam.global_position)>1300
 
 # Batch an entire crooked path as a single camera-facing strip. The
 # branches share the same lifetime but have different taper and afterimages.
@@ -192,7 +193,7 @@ func stream(a,b,kind,offset,width=1.0):
 		var theta=offset+f*TAU*(1.7 if kind=="drain" else 2.8)
 		var radius=sin(PI*f)*(.25 if kind=="drain" else .128)
 		points.append(a.lerp(b,f)+(side*cos(theta)+up*sin(theta))*radius)
-	var c=Color(COLORS[kind])
+	var c=Color(COLORS.get(kind,"d6d09f"))
 	ribbon(points,.023*width,c,.49 if kind=="drain" else .24)
 	ribbon(points,.065*width,Color(c,.25),.36)
 
@@ -233,6 +234,16 @@ func trace(ray):
 				var end=b+noise_vec()*.61
 				shard(b,end,.18,.62)
 			stream(a,b,kind,.2,.72)
+		"water":
+			stream(a,b,"water",rng.randf()*TAU,1.28)
+			ribbon([a,b],.065,Color("b8ebffd3"),.14)
+			for i in 5:
+				mote(a,b+noise_vec()*.3,"splash",.048,.10+.018*i)
+			burst("splash",b)
+			return
+		"venom":
+			mote(a,b,kind,.024,clampf(a.distance_to(b)/49.,.058,.29))
+			ribbon([a,b],.025,Color("94d3428f"),.18)
 		"bow":
 			mote(a,b,kind,.016,clampf(a.distance_to(b)/49.,.058,.29))
 		_:
@@ -245,7 +256,7 @@ func trace(ray):
 func mote(a,b,kind,size,duration):
 	var v=MeshInstance3D.new()
 	v.mesh=PrismMesh.new()
-	v.mesh.size=Vector3(size,size,.46 if kind in ["bow","frost"] else size*1.5)
+	v.mesh.size=Vector3(size,size,.46 if kind in ["bow","frost","venom"] else size*1.5)
 	v.material_override=mat(kind)
 	add_child(v)
 	v.position=a

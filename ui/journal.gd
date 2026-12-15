@@ -5,6 +5,7 @@ const PAGES=["pack","outfit","relics","hero","skills","journal","map","shop"]
 const TITLES=["Pack","Gear","Loadout","Hero","Skills","Journal","Map","Trade"]
 var note=0
 var selection=0
+var pack_preselect=false
 
 func journal_page(page):
 	var r=app.run
@@ -16,6 +17,7 @@ func journal_page(page):
 	text("LEVEL   %02d"%a.level,935,68,221,40,20,GOLD,SERIF,2)
 	for j in PAGES.size():
 		var b=nav(TITLES[j],120+j*131,125,124,43,PAGES[j],PAGES[j]==page,21)
+		tag(b,PAGES[j],"tab",j)
 		if PAGES[j]=="shop": b.disabled=r.nearby(a,true)<0
 	match page:
 		"pack": inventory(r,a)
@@ -32,9 +34,9 @@ func journal_page(page):
 			text("Gold   Exit     •     Teal   Party     •     Ivory   Treasure     •     Red   Foes     •     Orange   Traps",225,575,830,28,19,GOLD,BODY,1)
 	line(121,608,1038)
 	if page=="pack":
-		text("Click or drag to move     /     Right-click to use     /     Drag outside to drop",121,614,826,42,20,PALE)
+		alt_label(text("Click or drag to move     /     Right-click to use     /     Drag outside to drop",121,614,826,42,20,PALE),"Select an item to inspect it. Move it onto another item to swap them.")
 	else: text("Seed   %d    /    Floor %02d    /    %s"%[r.run_seed,r.depth,r.world.region],125,614,770,42,19,PALE)
-	nav("Resume",965,616,194,41,"play",true,20)
+	tag(nav("Resume",965,616,194,41,"play",true,20),"resume","resume")
 
 const EMBLEMS=[0,6,26,49,15]
 
@@ -67,10 +69,13 @@ func inventory(r,a):
 		var at=GRID_START+Vector2(j%6,j/6)*CELL
 		var i=slots[j]
 		if i<0:
-			box(at.x,at.y,84,66,Color("14120f"),Color("433728"),1)
+			# Empty cells are only focusable while choosing a destination.
+			var empty=box(at.x,at.y,84,66,Color("14120f"),Color("433728"),1)
+			tag(empty,"empty:%d"%j,"empty",j)
 			continue
 		var it=Catalog.item(a.items[i])
 		var cell=btn("",at.x,at.y,84,66,r.action.bind("activate",i))
+		tag(cell,"item:%d"%i,"item",j,i==selection)
 		cell.focus_entered.connect(select_item.bind(i))
 		thumbnail(it,10,1,64,cell)
 		if it.id in a.worn.values() and a.items.find(it.id)==i: jewel(at.x+10,at.y+10,4,TEAL)
@@ -99,10 +104,12 @@ func inventory(r,a):
 	sell_button=btn("Sell",897,535,141,44,pack_action.bind("sell"))
 	drop_button=btn("Drop",1048,535,110,44,pack_action.bind("drop"))
 	spend_button=btn("Spend light",574,527,171,43,pack_action.bind("expend"),false,19)
+	for button in [use_button,sell_button,drop_button,spend_button]: button.set_meta("pad_role","pack_action")
 	select_item(selection)
 
 func inspect(key):
 	selection=maxi(0,app.run.h.items.find(key))
+	pack_preselect=true
 	app.show_page("pack")
 
 func outfit(r,a):
@@ -113,7 +120,9 @@ func outfit(r,a):
 		var x=123+699*(i/5)
 		var y=191+i%5*73
 		var key=a.worn.get(R.WORN[i],-1)
-		var row=btn("",x,y,332,66,inspect.bind(key))
+		var action=r.action.bind("Offhand") if i==9 and key<0 else inspect.bind(key)
+		var row=btn("",x,y,332,66,action)
+		tag(row,R.WORN[i],"worn",i)
 		text(R.SLOT_NAMES[i].to_upper(),73,5,252,24,15,GOLD,SERIF,0,false,row)
 		var title="Empty"
 		if key>=0:
@@ -124,13 +133,28 @@ func outfit(r,a):
 		elif i==9:
 			title="Pitch torch"
 			icon("torch",13,12,41,row)
+			row.disabled=R.two_handed(a)
 		elif i==0:
 			title="Unarmed"
 			icon(R.WEAPONS[a.wpn],13,12,41,row)
+			row.disabled=true
 		else: row.disabled=true
 		text(title,73,27,250,30,19,IVORY if key>=0 else PALE,BODY,0,false,row)
-	btn("Both hands occupied" if R.two_handed(a) else ("Lower light" if a.light else "Raise light")+"   ["+p.key("Offhand")+"]",501,516,278,43,r.action.bind("Offhand"),true,20).disabled=R.two_handed(a)
-	text("Select a piece to inspect it in the pack. Hold "+p.key("Block")+" to guard.",122,565,1037,32,19,PALE,BODY,1)
+	var toggle="Lower light" if a.light else "Raise light"
+	var light=btn("Both hands occupied" if R.two_handed(a) else toggle,501,516,278,43,r.action.bind("Offhand"),true,20)
+	light.disabled=R.two_handed(a)
+	command_hint(text("",122,565,1037,32,19,PALE,BODY,1),"Select gear to inspect it in the pack. In play, press [%s] for your light. Hold %s to guard.",["Offhand","Block"])
+
+func spell_detail(detail,s):
+	detail.text=R.INFO[s]
+
+func left_spell(s):
+	app.run.action("spell_l",R.SPELLS.size() if s==app.run.h.spell_l else s)
+
+func spell_row_input(event,s):
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_LEFT: app.run.action("spell",s)
+		elif event.button_index==MOUSE_BUTTON_RIGHT: left_spell(s)
 
 func loadout(r,a):
 	text("WEAPONS",120,185,490,35,18,GOLD,SERIF)
@@ -141,12 +165,30 @@ func loadout(r,a):
 	text("PROVISIONS",120,408,478,32,18,GOLD,SERIF)
 	for i in 4:
 		btn(R.ITEM_NAMES[i]+"  ×"+str(a.bag[i]),120+i%2*253,452+i/2*57,245,49,r.action.bind("item",i),false,19,R.ITEMS[i]).disabled=a.bag[i]==0
-	text("SPELLBOOK     /     "+p.key("Cast")+"  TO CAST",675,185,473,35,18,GOLD,SERIF)
+	text("SPELLBOOK",645,185,211,35,18,GOLD,SERIF)
+	command_hint(text("",120,561,493,34,19,TEAL),"In play    /    Cast left   [%s]        Cast right   [%s]",["Cast left","Cast"])
+	var hint="Twin casting   •   1.5× MP" if R.twin(a) else "Select left again to clear"
+	text(hint,832,185,322,35,18,TEAL,BODY,2)
+	var detail=text(R.INFO[a.spell],646,543,508,55,20,PALE,BODY,0,true)
 	for i in a.spells.size():
 		var s=a.spells[i]
-		var b=btn(R.SPELL_NAMES[s],675,225+i*45,477,40,r.action.bind("spell",s),s==a.spell,20,R.SPELLS[s])
-		text("%d MP"%maxi(2,(R.COST[s]-(2 if a.job==3 else 0))/(2 if a.job==4 and s==4 else 1)),338,1,113,38,19,TEAL,BODY,2,false,b)
-	text(R.INFO[a.spell],675,550,480,40,21,PALE)
+		var y=222+i*40
+		var row=box(645,y,294,35,PANEL)
+		row.mouse_filter=MOUSE_FILTER_STOP
+		row.mouse_default_cursor_shape=CURSOR_POINTING_HAND
+		row.gui_input.connect(spell_row_input.bind(s))
+		row.mouse_entered.connect(func():
+			if not pad_on(): spell_detail(detail,s))
+		icon(R.SPELLS[s],3,3,29,row)
+		text(R.SPELL_NAMES[s],39,0,172,35,20,IVORY,BODY,0,false,row)
+		text("%d MP"%R.cost(a,s),207,0,77,35,18,GOLD if R.twin(a,s) else TEAL,BODY,2,false,row)
+		for side in 2:
+			var chosen=(a.spell_l if side==0 else a.spell)==s
+			var action=left_spell.bind(s) if side==0 else r.action.bind("spell",s)
+			var button=btn("Left" if side==0 else "Right",945+107*side,y,101,35,action,chosen,19)
+			tag(button,("left:" if side==0 else "right:")+str(s),"spell",s)
+			if chosen: box(7,8,3,19,GOLD,Color.TRANSPARENT,0,button)
+			on_inspect(button,spell_detail.bind(detail,s))
 
 func character(r,a):
 	model_view(app.models.hero(R.RACES[a.race],R.JOBS[a.job],R.WEAPONS[a.wpn],a.gear[a.wpn]-1,app.loot.model(Catalog.item(a.worn.weapon)) if "weapon" in a.worn else null,R.appearance(a)),142,196,300,307)
@@ -277,6 +319,7 @@ func _input(event):
 		cancel_grab()
 		return
 	if not event is InputEventMouse: return
+	if pad_on() and event is InputEventMouseMotion: return
 	var at=get_global_transform_with_canvas().affine_inverse()*event.position
 	var inside=Rect2(GRID_START,CELL*Vector2(6,4)).has_point(at)
 	var tile=(at-GRID_START)/CELL

@@ -103,12 +103,25 @@ func frame(x,y,w,h,edge=EDGE):
 				diamond(self,corner+Vector2(4*i,4*j),1.6,edge)
 
 func keycap(action,x,y,w=24):
-	var k=p.key(action)
+	var k=p.hint(action)
 	if w<40: k=COMPACT_KEYS.get(k,k)
+	key_glyph(k,x,y,w)
+
+func key_glyph(k,x,y,w):
 	draw_rect(Rect2(x,y,w,21),Color("241e18ed"))
 	draw_rect(Rect2(x,y,w,21),EDGE,false,1)
 	draw_line(Vector2(x+2,y+19),Vector2(x+w-2,y+19),OXIDE)
-	fitted(k,x+1,y+16,w-2,17,GOLD,1)
+	var arrow=["↑","→","↓","←"].find(k.right(1))
+	if arrow<0:
+		fitted(k,x+1,y+16,w-2,17,GOLD,1)
+		return
+	var center=Vector2(x+w*.5,y+10.5)
+	if k.length()>1:
+		fitted(k.left(-1),x+2,y+16,w-20,17,GOLD,1)
+		center.x=x+w-12
+	var d=Vector2.UP.rotated(arrow*PI*.5)
+	draw_line(center-d*6,center+d*6,GOLD,2,true)
+	for side in [-1,1]: draw_line(center+d*6,center+d.orthogonal()*side*5,GOLD,2,true)
 
 func gauge(rect:Rect2,value,cap,c,ticks=false):
 	draw_rect(rect.grow(2),INK)
@@ -145,46 +158,76 @@ func _draw():
 func gameplay(r):
 	var a=r.h
 	if r.immersed>0:
-		draw_rect(Rect2(0,0,1280,720),Color(.04,.24,.32,r.immersed*.24))
+		draw_rect(Rect2(-position,size+2*position),Color(.04,.24,.32,r.immersed*.24))
 		gauge(Rect2(505,518,270,6),a.breath,18.0,TEAL if a.breath>5 else RED,false)
 		label("Breath   %d s"%ceili(a.breath),480,509,320,19,PALE,1)
 	if a.hurt>0 and p.o.flash:
-		draw_rect(Rect2(0,0,1280,720),Color(.82,.05,.015,a.hurt*.24))
+		draw_rect(Rect2(-position,size+2*position),Color(.82,.05,.015,a.hurt*.24))
 	overhead(r,a)
 	if a.hp<=0:
-		draw_rect(Rect2(0,0,1280,720),Color("180a148d"))
+		draw_rect(Rect2(-position,size+2*position),Color("180a148d"))
 		label("Fallen   /   Waiting for a companion",320,340,640,28,PALE,1)
 	else:
 		reticle(r,a)
 		states(a)
+	draw_set_transform(Vector2(0,-position.y))
 	location(r)
 	target_name(r,a)
+	draw_set_transform(Vector2.ZERO)
 	for hit in hits:
 		if not r.cam.is_position_behind(hit[0]):
-			var at=r.cam.unproject_position(hit[0])
+			var at=r.cam.unproject_position(hit[0])-position
 			var opacity=minf(1,hit[3]*3)
 			label(str(hit[1]),at.x-60,at.y-65*(.86-hit[3]),120,32 if hit[2] else 25,Color(GOLD if hit[2] else PALE,opacity),1)
+	draw_set_transform(Vector2(0,-position.y))
 	if p.o.minimap:
 		frame(1083,19,176,176)
 		map_draw(self,Rect2(1091,27,160,160),false)
-		keycap("Map",1155,184,32)
+		if p.o.tips: keycap("Map",1127,184,88)
+	draw_set_transform(Vector2(0,position.y))
 	vitals(a)
 	weapons(a)
 	actions(a)
+	draw_set_transform(Vector2.ZERO)
+	if p.pad.view_down and p.pad.view_age>=.21: shortcuts(a)
+
+func shortcuts(a):
+	frame(374,158,532,307,GOLD)
+	label("Field shortcuts",404,204,472,34,PALE,1,HEAD)
+	for side in [-1,1]:
+		var at=Vector2(640+side*121,192)
+		draw_line(at,at+Vector2(97*side,0),EDGE)
+		diamond(self,at,4,GOLD)
+	var commands=["Next spell","Next left spell","Map","Loadout","Hero","Skills","Journal","Signal"]
+	var captions=["Cycle right spell","Cycle left spell","Map","Loadout","Hero","Skills","Journal","Signal party"]
+	for i in commands.size():
+		var x=401+249*(i/4)
+		var y=225+43*(i%4)
+		if i%4>0: draw_line(Vector2(x,y-5),Vector2(x+225,y-5),OXIDE)
+		var k=p.pad.CAPS[p.pad.CHORD.find_key(commands[i])]
+		key_glyph(k,x+6,y+5,31)
+		label(captions[i],x+50,y+22,167,21)
+	draw_line(Vector2(640,226),Vector2(640,389),EDGE)
+	draw_line(Vector2(395,400),Vector2(885,400),EDGE)
+	for i in 2:
+		var spell=a.spell if i==0 else a.get("spell_l",-1)
+		var x=406+249*i
+		if spell>=0: sprite(R.SPELLS[spell],x,414,26)
+		fitted(R.SPELL_NAMES[spell] if spell>=0 else "Empty left hand",x+36,434,184,20,GOLD)
 
 func overhead(r,a):
 	for o in r.objects:
 		if o.used or not o.kind in ROLES or (not r.town and o.kind not in R.VILLAGERS): continue
 		var pos=o.pos+Vector3.UP*2.16
 		if r.cam.is_position_behind(pos) or pos.distance_to(a.pos)>11 or not r.world.clear(a.pos,pos): continue
-		var at=r.cam.unproject_position(pos)
+		var at=r.cam.unproject_position(pos)-position
 		label(ROLES[o.kind],at.x-82,at.y,164,19,GOLD,1)
 	for id in r.actors:
 		if id==r.me: continue
 		var ally=r.actors[id]
 		var pos=ally.pos+Vector3.UP*2.16
 		if p.o.names and not r.cam.is_position_behind(pos) and r.world.clear(a.pos,pos):
-			var at=r.cam.unproject_position(pos)
+			var at=r.cam.unproject_position(pos)-position
 			fitted(ally.tag if ally.hp>0 else "Revive  •  "+ally.tag,at.x-115,at.y,230,21,TEAL if ally.hp>0 else RED,1)
 			if ally.hp>0: gauge(Rect2(at.x-32,at.y+6,64,4),ally.hp,R.hp(ally),Color("509687"))
 
@@ -213,7 +256,7 @@ func reticle(r,a):
 			break
 	var prompt=r.prompt(a)
 	if prompt!="":
-		var kw=clampf(FONT.get_string_size(p.key("Use"),0,-1,17).x+10,26,82)
+		var kw=clampf(FONT.get_string_size(p.hint("Use"),0,-1,17).x+10,26,82)
 		var w=minf(720,FONT.get_string_size(prompt,0,-1,22).x+kw+48)
 		var x=roundf(640-w*.5)
 		frame(x,410,w,42)
@@ -279,12 +322,12 @@ func states(a):
 		if a.st<10: c=RED
 	if a.stealth>0: tags.append("Veiled   %ds"%ceili(a.stealth))
 	elif a.sneak: tags.append("Sneaking")
-	if a.swimming: tags.append("Swim    [ "+p.key("Jump")+" ]   Rise     [ "+p.key("Sneak")+" ]   Dive")
+	if a.swimming: tags.append("Swim    [ "+p.hint("Jump")+" ]   Rise     [ "+p.hint("Sneak")+" ]   Dive")
 	elif a.wet: tags.append("Wading")
 	if a.draw>0: tags.append("Release to fire")
 	if a.haste>0: tags.append("Haste   %ds"%ceili(a.haste))
 	if not tags.is_empty():
-		label("    •    ".join(tags),312,565,656,20,c,1)
+		fitted("    •    ".join(tags),312,565,656,20,c,1)
 
 func vitals(a):
 	frame(19,571,277,129)
@@ -295,7 +338,7 @@ func vitals(a):
 	bar(663,a.st,R.stamina(a),Color("638959"),"boot")
 	draw_rect(Rect2(34,686,246,3),Color("49392b"))
 	draw_rect(Rect2(34,686,246*float(a.xp)/R.need(a),3),GOLD)
-	if a.points+a.talents>0: fitted("Unspent points   [ "+p.key("Hero" if a.points>0 else "Skills")+" ]",26,554,270,20,GOLD)
+	if a.points+a.talents>0: fitted("Unspent points   [ "+p.hint("Hero" if a.points>0 else "Skills")+" ]",26,554,270,20,GOLD)
 
 func weapons(a):
 	var equipped=Catalog.item(a.worn.weapon) if "weapon" in a.worn else {}
@@ -319,49 +362,71 @@ func weapons(a):
 		var key=a.worn.weapon if chosen else R.weapon_in_pack(a,j)
 		var art=G.loot(Catalog.item(key)) if key>=0 else G.icon(R.WEAPONS[j])
 		draw_texture_rect(art,Rect2(x+5,y+5,47,47),false,Color.WHITE if key>=0 else Color(.85,.77,.67,.21))
-		label(j+1,x+6,y+17,23,15,GOLD if chosen else DIM)
+		if not p.pad.active: label(j+1,x+6,y+17,23,15,GOLD if chosen else DIM)
 		if chosen and a.cd>0:
-			var delay=.65 if a.cast>0 else R.speed(a)
+			var delay=R.cast_gap(a) if a.cast>0 else R.speed(a)
 			draw_rect(Rect2(x+5,y+50,47*clampf(a.cd/delay,0,1),3),GOLD)
 	if p.o.tips:
-		keycap("Pack",369,640,42)
-		label("Pack",342,684,96,18,PALE,1)
-		keycap("Loadout",869,640,42)
-		label("Loadout",842,684,96,18,PALE,1)
+		if p.pad.active:
+			keycap("Pack",352,636,76)
+			label("Tap   Pack",329,677,122,18,PALE,1)
+			label("Hold   Shortcuts",326,698,128,18,GOLD,1)
+			keycap("Previous",856,637,30)
+			keycap("Next",892,637,30)
+			label("Weapons",841,684,96,18,PALE,1)
+		else:
+			keycap("Pack",369,640,42)
+			label("Pack",342,684,96,18,PALE,1)
+			keycap("Loadout",869,640,42)
+			label("Loadout",842,684,96,18,PALE,1)
 
 func actions(a):
-	frame(966,571,293,129)
-	var slot="light" if R.burning(a) and not a.guard else "shield"
-	var equipped=Catalog.item(a.worn[slot]) if slot in a.worn else {}
-	var offhand="Torch lit" if R.burning(a) else "Light hidden"
-	if R.two_handed(a):
-		offhand="Both hands occupied"
-		draw_texture_rect(G.loot(Catalog.item(a.worn.get("weapon",2))),Rect2(1012,582,28,28),false)
-	elif not equipped.is_empty():
-		offhand=equipped.name
-		draw_texture_rect(G.loot(equipped),Rect2(1012,582,28,28),false)
-	else:
-		draw_texture_rect(G.icon("torch"),Rect2(1012,582,28,28),false,Color.WHITE if a.light else Color(.65,.65,.65,.62))
-	if not R.two_handed(a): keycap("Offhand",981,586)
+	frame(956,539,303,161)
+	var burning=R.burning(a)
+	var slot="light" if burning and not a.guard else "shield"
+	var offhand="Torch lit" if burning else "Light hidden"
+	var icon=G.icon("torch")
+	var button="Offhand"
 	if a.wpn==5:
 		var cn=a.get("coat","")
-		if cn!="":
-			label({"fire":"Fire","venom":"Venom","frost":"Rime"}[cn]+" ×"+str(a.coat_n),1210,603,52,17,{"fire":GOLD,"venom":Color("8fdc5a"),"frost":TEAL}[cn],2)
-		else: label("[%s] light arrow"%p.key("Coat"),1170,603,92,17,DIM,2)
-	fitted(offhand,1048,603,195,20,GOLD if R.burning(a) else PALE)
-	keycap("Cast",981,620)
-	sprite(R.SPELLS[a.spell],1012,616,28)
-	fitted(R.SPELL_NAMES[a.spell],1048,637,119,20)
-	label("%d MP"%R.cost(a),1164,636,52,17,TEAL if a.mp>=R.cost(a) else RED,2)
-	keycap("Next spell",1221,620)
-	var left_spell=a.get("spell_l",-1)
-	if left_spell>=0: sprite(R.SPELLS[left_spell],1192,611,22)
-	draw_line(Vector2(980,652),Vector2(1245,652),OXIDE)
+		offhand={"fire":"Fire","venom":"Venom","frost":"Rime"}.get(cn,"Light arrow")
+		if cn!="": offhand+="   ×%d"%a.coat_n
+		icon=G.icon("fire" if cn=="fire" or cn=="" else ("frost" if cn=="frost" else "bow"))
+		button="Coat"
+	elif R.two_handed(a):
+		offhand="Both hands occupied"
+		icon=G.loot(Catalog.item(a.worn.get("weapon",2)))
+		button=""
+	elif slot in a.worn:
+		var equipped=Catalog.item(a.worn[slot])
+		offhand=equipped.name
+		icon=G.loot(equipped)
+	if button!="": keycap(button,971,551,35)
+	draw_texture_rect(icon,Rect2(1012,549,26,26),false)
+	fitted(offhand,1045,568,198,20,GOLD if burning else PALE)
+	for side in 2:
+		var y=585+side*33
+		var s=a.spell if side==0 else a.get("spell_l",-1)
+		var cmd="Cast" if side==0 else "Cast left"
+		keycap(cmd,971,y,35)
+		if s>=0:
+			sprite(R.SPELLS[s],1012,y-3,26)
+			var cost=R.cost(a,s)
+			fitted(R.SPELL_NAMES[s],1045,y+17,112 if not p.pad.active else 132,19)
+			fitted("%d MP"%cost,1161 if not p.pad.active else 1183,y+16,52 if not p.pad.active else 61,18,TEAL if a.mp>=cost else RED,2)
+			var cd=a.cd if side==0 else a.cd_l
+			if cd>0: draw_rect(Rect2(1013,y+23,24*clampf(cd/R.cast_gap(a,s),0,1),2),GOLD)
+		elif p.pad.active:
+			keycap("Next left spell",1012,y,73)
+			label("Choose spell",1092,y+17,153,18,DIM)
+		else: label("Empty left hand",1045,y+17,160,18,DIM)
+		if not p.pad.active: keycap("Next spell" if side==0 else "Next left spell",1220,y)
+	draw_line(Vector2(971,651),Vector2(1245,651),OXIDE)
 	for j in 2:
-		var x=981+j*91
-		keycap("Quick heal" if j==0 else "Quick mana",x,662)
-		sprite("potion" if j==0 else "mana",x+26,660,24)
-		label("×%d"%a.bag[j],x+52,680,39,18,PALE if a.bag[j]>0 else DIM)
+		var x=971+j*95
+		keycap("Quick heal" if j==0 else "Quick mana",x,662,30)
+		sprite("potion" if j==0 else "mana",x+32,660,24)
+		label("×%d"%a.bag[j],x+58,680,38,18,PALE if a.bag[j]>0 else DIM)
 	sprite("coin",1165,660,24)
 	fitted(str(a.gold),1192,680,52,19,GOLD,2)
 

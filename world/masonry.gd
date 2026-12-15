@@ -24,6 +24,7 @@ const OAK := Color("855032")
 const COAL := Color("302632")
 const AMBER := Color("ff9745")
 const TEAL_GLASS := Color("65e4d9")
+const CARPET_LIFT := 0.016
 
 var _rng := RandomNumberGenerator.new()
 var _wall: Color
@@ -91,7 +92,7 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 				mask |= 1 << i
 		_tile(g, p, h, nave, id, mask, slope, c)
 		if high and c not in level.wing and c not in level.diving_pool:
-			_dress(g,c,p,h,id)
+			_dress(g,c,p,h,id,nave and _name=="Crypts")
 		if c in level.diving_pool and p in level.dive_loot:
 			_lamp(p+Y*1.55,Color("3bcadc"),3.32,6.44,0.78)
 		if not level.wing.is_empty() and p==level.wing_end:
@@ -119,7 +120,7 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 				if gap>.0001:
 					g.face(g.world(0,h-gap*.5,0),g.right*2,Y*gap,_wall*.83,Tiles.WALL,Vector2(1,gap/2),0,1,.58)
 				if high and not chamber.has(n) and not level._panels.has(n):
-					_arch(g, id)
+					_arch(g, id, c, d)
 					if p==level.wing_start and level.wing.has(n):
 						_sanctuary_gate(g)
 					if n in level.diving_pool:
@@ -202,7 +203,7 @@ func _drift() -> void:
 	_motes.position.y = 3.97 if ice else 0.32 if _hell else 1.79
 	add_child(_motes)
 
-func _dress(g: Geometry,c: Vector2i,p: Vector3,h: float,id: int) -> void:
+func _dress(g: Geometry,c: Vector2i,p: Vector3,h: float,id: int,nave_carpet: bool) -> void:
 	if id<=0: return
 	var theme: String=_level.floor_plan[id]
 	var local: Vector2i=c-_level.hall_centers[id]
@@ -217,8 +218,8 @@ func _dress(g: Geometry,c: Vector2i,p: Vector3,h: float,id: int) -> void:
 		for side in [-1,1]:
 			g.block(side*.81,h-.215,0,.065,.081,2,BRASS)
 	if c not in _level.liquids:
-		if theme in ["throne","banquet","chapel"] and local.x==0:
-			g.face(p+Y*.016,X*1.49,-Z*2,Color.WHITE,Tiles.CARPET)
+		if not nave_carpet and theme in ["throne","banquet","chapel"] and local.x==0:
+			g.face(p+Y*CARPET_LIFT,X*1.49,-Z*2,Color.WHITE,Tiles.CARPET)
 		if (formal or c in _level.vaults) and local==Vector2i.ZERO:
 			g.face(p+Y*.024,X*1.86,-Z*1.86,Color.WHITE,Tiles.GLYPH,Vector2.ONE,.33)
 	if local!=Vector2i.ZERO: return
@@ -283,16 +284,16 @@ func _tile(g: Geometry, p: Vector3, h: float, nave: bool, id: int, mask: int, sl
 			g.face(g.world(0,y-step_height*.5,edge),-g.right*2,Y*step_height,tint*.8,style,Vector2(1,step_height*.5),0,.57,1.0)
 			g.block(0,y-.021,edge+.001,1.997,.052,.052,_wall*1.08)
 			if carpet:
-				g.face(g.world(0,y+.011,z),g.right*1.56,-g.front*tread,Color("942630"),Tiles.BLOCK)
-				g.face(g.world(0,y-step_height*.5+.011,edge-.028),-g.right*1.56,Y*step_height,Color("761d28"),Tiles.BLOCK)
+				g.face(g.world(0,y+CARPET_LIFT,z),g.right*1.56,-g.front*tread,Color("942630"),Tiles.BLOCK)
+				g.face(g.world(0,y-step_height*.5+CARPET_LIFT,edge-.028),-g.right*1.56,Y*step_height,Color("761d28"),Tiles.BLOCK)
 				for s in [-1,1]:
-					g.block(s*0.703,y+0.016,z,0.056,0.014,tread,BRASS)
+					g.block(s*0.703,y+CARPET_LIFT,z,0.056,0.014,tread,BRASS)
 		return
 	g.face(p, X * 2, -Z * 2, tint, style, Vector2.ONE, heat)
 	if wet:
 		return
 	if carpet:
-		g.face(p + 0.016 * Y, X * 1.56, -Z * 2, Color.WHITE, Tiles.CARPET)
+		g.face(p + CARPET_LIFT * Y, X * 1.56, -Z * 2, Color.WHITE, Tiles.CARPET)
 	if nave and _mine:
 		Relics.rails(g)
 	if nave and _name == "Sand Labyrinth" and p.z != 0:
@@ -428,11 +429,12 @@ func _pool_wall(g: Geometry,h: float,tint: Color,c: Vector2i) -> void:
 		g.block(x,length*.5,.22+i*.032,.07,length,.061,shade)
 		g.block(x+.06,length*.74,.22+i*.032,.151,.081,.055,shade)
 
-func _arch(g: Geometry, id: int) -> void:
+func _arch(g: Geometry, id: int, c: Vector2i, d: Vector2i) -> void:
 	var stone := OAK if _mine else _wall
 	g.block(0, 3.56, 0.09, 2.0, 0.23, 0.18, stone * 0.67)
 	g.block(0, 3.81, 0.13, 2.0, 0.22, 0.26, stone)
 	for flank in [-1, 1]:
+		if _level.open_flank(c,d,flank): continue
 		g.block(flank*.905,.115,.15,.227,.23,.562,stone*.74)
 		g.block(flank*.913,.264,.128,.214,.081,.522,stone*1.03)
 		g.block(flank * 0.95, 1.0, 0.02, 0.14, 2.0, 0.42, stone * 0.78)

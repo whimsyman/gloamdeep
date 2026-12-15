@@ -1,6 +1,7 @@
 shader_type canvas_item;
 render_mode unshaded;
 uniform sampler2D world : hint_screen_texture, filter_nearest, repeat_disable;
+uniform vec2 resolution = vec2(640.,360.);
 uniform bool distortion = true;
 uniform bool grain = true;
 uniform bool preview = false;
@@ -20,7 +21,7 @@ void fragment() {
 		uv=.5+.5*center*(.947+.026*radius);
 		uv.x+=.00065*sin(uv.y*27.+TIME*1.9);
 	}
-	vec2 res=vec2(640.,360.);
+	vec2 res=resolution;
 	vec2 cell=floor(uv*res);
 	uv=(cell+.5)/res;
 	vec3 raw=preview ? texture(TEXTURE,uv).rgb : texture(world,uv).rgb;

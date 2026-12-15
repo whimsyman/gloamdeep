@@ -5,7 +5,9 @@ const DEFAULTS = {
 	"master":80, "music":55, "sounds":80, "ui":65, "muted":false,
 	"sensitivity":50, "invert":false, "toggle":false, "auto":true, "bob":65, "shake":55,
 	"flash":true, "minimap":true, "numbers":true, "names":true, "fps":false, "cross":0, "tips":true,
-	"difficulty":1, "name":"Wren", "job":0, "race":0, "stories":true,"palette":0,"face":0,"friendly":true,"gore":true,"ambience":65,"input":0,"padlook":100,"touch":0
+	"difficulty":1, "name":"Wren", "job":0, "race":0, "stories":true,"palette":0,"face":0,"friendly":true,"gore":true,"ambience":65,"input":0,"padlook":100,"touch":false,
+	"scheme":0,"swap":false,"padinvert":false,"movedead":16,"lookdead":14,
+	"curve":1,"crouch":true,"rumble":48,"precision":62
 }
 const BINDINGS = {
 	"Forward":KEY_W, "Back":KEY_S, "Left":KEY_A, "Right":KEY_D, "Sprint":KEY_SHIFT,
@@ -13,10 +15,18 @@ const BINDINGS = {
 	"Cast":KEY_Q, "Next spell":KEY_R, "Quick heal":KEY_F, "Quick mana":KEY_G, "Pack":KEY_TAB, "Hero":KEY_C,
 	"Skills":KEY_K, "Journal":KEY_J, "Map":KEY_M, "Signal":KEY_T,"Loadout":KEY_I,"Offhand":KEY_X,"Coat":KEY_Y,"Cast left":KEY_Z,"Next left spell":KEY_V
 }
-const SIZES = [Vector2i(960,540),Vector2i(1280,720),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440)]
+const SIZES = [Vector2i(960,540),Vector2i(1280,720),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(1280,800)]
+const CAPS=[30,60,90,120,144,0,40,45]
+const RANGES={
+	"window":[0,2],"size":[0,5],"scale":[0,2],"aa":[0,3],"limit":[0,7],"fov":[55,105],"light":[40,180],
+	"job":[0,9],"race":[0,9],"palette":[0,5],"face":[0,4],"difficulty":[0,2],"cross":[0,3],
+	"input":[0,2],"scheme":[0,3],"curve":[0,2],"movedead":[5,40],"lookdead":[5,40],
+	"sensitivity":[1,140],"padlook":[20,200],"precision":[20,100]
+}
 var folder = "user://"
 var o = DEFAULTS.duplicate()
 var keys = BINDINGS.duplicate()
+var custom = {}
 var testing = false
 var touch = null
 var pad = null
@@ -26,29 +36,45 @@ func _ready():
 	testing = OS.has_feature("editor") and "--verify" in OS.get_cmdline_user_args()
 	var cfg = ConfigFile.new()
 	if testing and folder=="user://": folder="res://.godot/validation/"
-	if cfg.load(folder+"preferences.cfg") != OK and not testing and (OS.has_environment("SteamDeck") or OS.has_environment("SteamOS")):
-		# First run on a Steam Deck: lighter defaults
-		o.window=2
-		o.scale=1
-		o.limit=1
-		o.aa=0
-		o.grain=false
-	if cfg.load(folder+"preferences.cfg") != OK and OS.has_feature("web"):
-		o.touch=1
-	if cfg.load(folder+"preferences.cfg") == OK:
-		for k in o:
-			var v = cfg.get_value("options",k,o[k])
-			if typeof(v) == typeof(o[k]):
-				o[k] = v
-		for k in keys:
-			keys[k] = int(cfg.get_value("keys",k,keys[k]))
+	if cfg.load(folder+"preferences.cfg")==OK:
+		read_settings(cfg)
+	else:
+		if OS.get_environment("SteamDeck").to_lower() in ["1","true"] or OS.get_environment("SteamOS").to_lower() in ["1","true"]:
+			o.window=1
+			o.size=5
+			o.scale=1
+			o.grain=false
+			o.toggle=true
+		if OS.has_feature("web"): o.touch=true
 	apply(true)
+
+func read_settings(cfg):
+	for k in DEFAULTS:
+		var v=cfg.get_value("options",k,DEFAULTS[k])
+		if k=="touch" and v is int: v=v==1
+		if typeof(v)!=typeof(DEFAULTS[k]): continue
+		if v is int:
+			var bounds=RANGES.get(k,[0,100])
+			v=clampi(v,bounds[0],bounds[1])
+		o[k]=v
+	custom=preload("res://ui/pad.gd").valid_layout(cfg.get_value("controller","custom",{}))
+	# Keep old bindings when a new action now uses a previously free key.
+	keys=BINDINGS.duplicate()
+	var assigned={}
+	for k in keys:
+		var n=cfg.get_value("keys",k,0)
+		if not n is int or n in [0,-4,-5,KEY_ESCAPE,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6] or n< -7 or assigned.has(n): continue
+		var other=keys.find_key(n)
+		if other!=null: keys[other]=keys[k]
+		keys[k]=n
+		assigned[n]=true
 
 func save():
 	if testing: return
 	var cfg = ConfigFile.new()
 	for k in o: cfg.set_value("options",k,o[k])
 	for k in keys: cfg.set_value("keys",k,keys[k])
+	cfg.set_value("controller","custom",custom)
 	cfg.save(folder+"preferences.cfg")
 
 func apply(resize=false):
@@ -61,7 +87,7 @@ func apply(resize=false):
 				win.size = SIZES[o.size].min(area.size - Vector2i(24,48))
 				win.move_to_center()
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if o.vsync else DisplayServer.VSYNC_DISABLED)
-	Engine.max_fps = [30,60,90,120,144,0][o.limit]
+	Engine.max_fps = CAPS[o.limit]
 	get_viewport().scaling_3d_scale = [0.5,0.75,1.0][o.scale]
 	get_viewport().msaa_3d = [Viewport.MSAA_DISABLED,Viewport.MSAA_2X,Viewport.MSAA_4X,Viewport.MSAA_8X][o.aa]
 	mix()
@@ -79,6 +105,12 @@ func key(k):
 	var n = keys[k]
 	if n<0: return ["","LMB","RMB","MMB","Wheel up","Wheel down","Mouse 4","Mouse 5"][mini(7,-n)]
 	return OS.get_keycode_string(n)
+
+func hint(k):
+	if pad!=null and pad.active:
+		var glyph=pad.label(k)
+		if glyph!="": return glyph
+	return key(k)
 
 func down(k):
 	var n = keys[k]

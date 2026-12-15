@@ -75,8 +75,8 @@ static func _info(kind: String, effect: String, power: int, tier: int) -> String
 		"map": return "Reveal this floor"
 		"gold": return "Recover %d gold" % power
 		"fire": return "Fire burst  •  %d damage" % power
-		"coat_venom": return "Coat your next %d arrows in venom" % power
-		"coat_frost": return "Coat your next %d arrows in rime" % power
+		"coat_venom": return "Bow • %d venom arrows • 90s" % power
+		"coat_frost": return "Bow • %d frost arrows • 90s" % power
 		"xp": return "Gain %d XP" % power
 		"skill": return "+%d skill point%s" % [power, "s" if power > 1 else ""]
 		"temper": return "Temper held weapon +%d" % power

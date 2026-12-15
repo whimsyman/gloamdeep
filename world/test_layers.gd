@@ -13,6 +13,16 @@ func check():
 		for i in level.features.size():
 			var f: Dictionary = level.features[i]
 			types[f.kind] = true
+			if f.kind in ["door","arch"]:
+				var d:=Vector2i(roundi(-sin(f.yaw)),roundi(-cos(f.yaw)))
+				var wide:=false
+				for side: int in [-1,1]:
+					var near: Vector2i=f.block+Vector2i(-d.y,d.x)*side
+					if near in level.cells and near+d in level.cells: wide=true
+				assert(wide==(f.kind=="arch"))
+				if wide:
+					level._set_block(i,true)
+					assert(level.clear(level.center(f.block),level.center(f.block+d)))
 			if f.has("chest"):
 				count += 1
 			if not f.has("other"):
@@ -23,6 +33,7 @@ func check():
 			assert(connected.has(level.cell(p)))
 			for offset in [Vector3(1.6,0,-1.7),Vector3(-1.5,0,-1.5),Vector3(-1.8,0,0.45)]:
 				assert(level.clear(p,p+offset))
+	assert(types.has("arch") and types.has("door"))
 	print("170 floor plans checked. Generated ",types.keys())
 	level.free()
 	for depth in [1,2,4]:

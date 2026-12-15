@@ -193,15 +193,16 @@ func revive(id: String, cfg: Dictionary, state: Dictionary) -> Dictionary:
 		actor.sneak = false
 		actor.sprint = false
 		actor.draw = 0.0
+		actor.hose_t = 0.0
 		actor.shop = -1
 		actor.chest = -1
 		if record.depth == state.depth and record.town == state.town:
 			# Damage-over-time credit and boss targets used the last session's IDs.
 			for m in state.mobs + state.objects:
-				for field in ["source","target","cut_by"]:
+				for field in ["source","target","cut_by","burn_owner"]:
 					if m.get(field) == record.id:
 						m[field] = id
-			for zone in state.get("sigils",[]) + state.get("hazards",[]):
+			for zone in state.get("sigils",[]) + state.get("hazards",[]) + state.get("burning_feats",{}).values():
 				for field in ["id","source","owner","target"]:
 					if zone.get(field) == record.id:
 						zone[field] = id
@@ -209,6 +210,14 @@ func revive(id: String, cfg: Dictionary, state: Dictionary) -> Dictionary:
 		actor.hp = minf(R.hp(actor), maxf(actor.hp,R.hp(actor)*0.3)+12)
 		actor.mp = R.mp(actor)
 		actor.quest = 0
+		actor.slick = false
+		actor.slip_t = 0.0
+		actor.stagger = 0.0
+		actor.swimming = false
+		actor.wet = false
+		actor.breath = 18.0
+		actor.cd = 0.0
+		actor.cd_l = 0.0
 	else:
 		actor = R.create(cfg)
 		for floor_idx in state.depth - 1:

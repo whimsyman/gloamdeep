@@ -34,6 +34,9 @@ func install(level) -> void:
 	_halo.material = T.glow().duplicate()
 	_halo.material.set_shader_parameter("tint",AMBER)
 	for f in level.features:
+		if f.kind=="arch":
+			_parts.append(null)
+			continue
 		var holder := Node3D.new()
 		holder.position = f.base
 		holder.rotation.y = f.yaw
@@ -93,6 +96,7 @@ func apply(level, states: Array, dt: float) -> void:
 	_t += dt
 	for i in _parts.size():
 		var f: Dictionary = level.features[i]
+		if f.kind=="arch": continue
 		var part: Dictionary = _parts[i]
 		var root: Node3D = part.node
 		var hp: int = states[i] if states.size()>i else f.hp

@@ -146,13 +146,33 @@ func _initialize():
 	require(not unarmed.get_meta("rig").has("stock"),"Phantom weapon while unarmed")
 	var glyphs := {}
 	var spell_colors := {}
+	var gestures := {}
 	for spell in RIG.RULES.SPELLS:
 		m.pose(unarmed,1.03,0,0,0,0.51,spell)
 		check_rig(unarmed)
-		var glyph = unarmed.get_meta("rig").spell
-		glyphs[glyph.mesh.get_instance_id()]=true
+		var hand:Dictionary = unarmed.get_meta("rig")
+		var glyph = hand.spell
+		# Different mesh resources can still contain identical fallback geometry.
+		glyphs[hash(glyph.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX])]=true
 		spell_colors[glyph.material_override.get_shader_parameter("dye")]=true
-	require(glyphs.size()==7 and spell_colors.size()==7,"Spell identities lost")
+		gestures[hash([hand.finger0.transform,hand.finger1.transform,hand.finger2.transform,hand.finger3.transform])]=true
+	var spell_count := RIG.RULES.SPELLS.size()
+	require(glyphs.size()==spell_count,"Spell glyphs share geometry")
+	require(spell_colors.size()==spell_count,"Spell dyes are duplicated")
+	require(gestures.size()==spell_count,"Spell gestures are duplicated")
+	m.pose(unarmed,2,0,0,0,0,"water")
+	m.pose(unarmed,2.01,0,0,0,1,"water")
+	m.pose(unarmed,2.22,0,0,0,0.5,"water")
+	var extended:Vector3 = unarmed.get_meta("rig").palm.position
+	m.pose(unarmed,2.23,0,0,0,1,"water")
+	require(unarmed.get_meta("rig").spell.visible and extended.distance_to(unarmed.get_meta("rig").palm.position)<0.5,"Tidal hose retracted between pulses")
+	var caster = m.hero("human","wizard","staff",0,null,{"spell":"water"})
+	m.animate(caster,2.22,0,0,0,0,0.5)
+	m.animate(caster,2.23,0,0,0,0,1)
+	check_rig(caster)
+	var remote = caster.get_meta("rig").spell
+	require(remote.visible and remote.mesh==unarmed.get_meta("rig").spell.mesh,"Remote Tidal hose dropped its glyph")
+	caster.free()
 	m.pose(unarmed,1.0,1.0,0.0,0.0,0.0,"bolt",0,1)
 	require(unarmed.get_meta("rig").palm.visible,"No swimming stroke")
 	unarmed.free()

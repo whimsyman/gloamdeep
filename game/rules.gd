@@ -144,12 +144,24 @@ static func create(cfg,loop=0):
 	return h
 
 static func upgrade(a):
+	var before_dual=not a.has("spell_l")
 	var defaults={"quick":[-1,-1,-1,-1,-1,-1],"cells":[],"swimming":false,"draw":0.0,"breath":18.0,"mana_wait":0.0,"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false,"coat":"","coat_n":0,"coat_t":0.0,"spell_l":-1}
 	a.merge(defaults)
+	a.merge({"cd_l":0.0,"last_hand":"","hose_t":0.0,"slip_t":0.0,"slick":false})
+	if before_dual and a.job in [3,7,9]:
+		if 7 not in a.spells: a.spells.append(7)
+		a.spell_l=7
+	if a.spell_l not in a.spells: a.spell_l=-1
+	if a.spell not in a.spells: a.spell=a.spells[0]
+	if a.coat not in ["fire","venom","frost"] or a.coat_n<=0 or a.coat_t<=0:
+		clear_coat(a)
+	a.erase("other_spell")
 	if "weapon" not in a.worn: a.wpn=0
-	else: a.quick[a.wpn]=a.worn.weapon
+	else:
+		a.wpn=WEAPONS.find(Catalog.item(a.worn.weapon).base)
+		a.quick[a.wpn]=a.worn.weapon
 	if two_handed(a):
-		a.worn.erase("light")
+		if a.wpn!=5: a.worn.erase("light")
 		if "shield" in a.worn:
 			var shield=Catalog.item(a.worn.shield)
 			a.ward-=shield.power
@@ -157,6 +169,7 @@ static func upgrade(a):
 			a.worn.erase("shield")
 			a.hp=minf(a.hp,hp(a))
 			a.mp=minf(a.mp,mp(a))
+			a.st=minf(a.st,stamina(a))
 	if a.worn.has("relic"):
 		var key=a.worn.relic
 		var slot=slot_for(Catalog.item(key))
@@ -199,7 +212,7 @@ static func hands_needed(item):
 	return 2 if item.kind=="weapon" and (item.base=="bow" or item.shape in ["greatsword","greataxe"]) else 1
 
 static func two_handed(a):
-	return a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5]
+	return a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5,15,16,17]
 
 static func weapon_in_pack(a,family):
 	var saved=a.quick[family] if "quick" in a else -1
@@ -211,7 +224,12 @@ static func weapon_in_pack(a,family):
 	return best
 
 static func burning(a):
-	return a.light and not two_handed(a) and not a.swimming
+	return a.light and (a.wpn==5 or not two_handed(a)) and not a.swimming
+
+static func clear_coat(a):
+	a.coat=""
+	a.coat_n=0
+	a.coat_t=0.0
 
 static func shielding(a):
 	return "shield" in a.worn and not two_handed(a) and a.wpn!=5
@@ -234,11 +252,20 @@ static func mp(h): return 16 + h.stats[3]*5 + h.level*2
 static func stamina(h): return 60 + h.stats[2]*5 + h.level*2
 static func need(h): return 36 + h.level*14
 static func skill_need(h,i): return (5+h.rank[i]*2)*[1,1,1,1,.8,2.5,3,1,.7,.5,.4,.45][i]
+static func twin(h,s=-1):
+	var k=h.spell if s<0 else s
+	return k not in [4,6] and k==h.spell and k==h.get("spell_l",-1)
+
+static func cast_gap(h,s=-1):
+	var k=h.spell if s<0 else s
+	return .22 if k==7 else (.3 if twin(h,k) else .65)
+
 static func cost(h,s=-1):
 	var k=h.spell if s<0 else s
-	return maxi(2,(COST[k] - (2 if h.job==3 else 0)) / (2 if h.job==4 and k==4 else 1))
+	var base=maxi(2,(COST[k] - (2 if h.job==3 else 0)) / (2 if h.job==4 and k==4 else 1))
+	return ceili(base*1.5) if twin(h,k) else base
 
-static func shape(i): return "frost" if SPELLS[i]=="water" else SPELLS[i]
+static func shape(i): return SPELLS[i]
 
 static func sound(i): return "splash" if SPELLS[i]=="water" else SPELLS[i]
 static func crit(h): return mini(55,5+2*h.stats[4])
