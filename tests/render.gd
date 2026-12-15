@@ -19,6 +19,11 @@ func check():
 		app.menu.tab=tab
 		app.show_page("settings")
 		await shot("settings"+str(tab))
+	if "--menus" in OS.get_cmdline_user_args():
+		app.queue_free()
+		await process_frame
+		quit()
+		return
 	app.mode="solo"
 	app.seed_value=11145
 	app.launch()

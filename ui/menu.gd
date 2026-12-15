@@ -58,7 +58,7 @@ func title():
 		b.mouse_entered.connect(highlight.bind(i))
 		b.focus_entered.connect(highlight.bind(i))
 	highlight(0)
-	text("G L O A M D E E P     /     2 . 0",26,666,330,35,14,Color("baa68d"),BODY)
+	text("G L O A M D E E P     /     2 . 0 . 1",26,666,330,35,14,Color("baa68d"),BODY)
 	if app.best>0: text("DEEPEST FLOOR    %02d"%app.best,935,663,300,32,16,GOLD,SERIF,2)
 
 func highlight(i):

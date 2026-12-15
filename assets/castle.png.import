@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://g7w4wsi5jb5q"
-path="res://.godot/imported/bellkeeper.png-99da495f159d3ff063d577c68f082592.ctex"
+uid="uid://d1a60bpacva3j"
+path="res://.godot/imported/castle.png-865411662eac0527bc7fa1fb7c409266.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/bellkeeper.png"
-dest_files=["res://.godot/imported/bellkeeper.png-99da495f159d3ff063d577c68f082592.ctex"]
+source_file="res://assets/castle.png"
+dest_files=["res://.godot/imported/castle.png-865411662eac0527bc7fa1fb7c409266.ctex"]
 
 [params]
 
