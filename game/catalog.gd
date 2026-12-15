@@ -75,6 +75,8 @@ static func _info(kind: String, effect: String, power: int, tier: int) -> String
 		"map": return "Reveal this floor"
 		"gold": return "Recover %d gold" % power
 		"fire": return "Fire burst  •  %d damage" % power
+		"coat_venom": return "Coat your next %d arrows in venom" % power
+		"coat_frost": return "Coat your next %d arrows in rime" % power
 		"xp": return "Gain %d XP" % power
 		"skill": return "+%d skill point%s" % [power, "s" if power > 1 else ""]
 		"temper": return "Temper held weapon +%d" % power
@@ -435,8 +437,8 @@ const FAMILIES := [
 		["Morning Again", "restore", 54, "fff4a9"],
 	],
 	["potion", "bottle", "mana",
-		["Grave Mist", "stealth", 6, "8674c6"],
-		["Bottle of Fog", "stealth", 9, "8eb1be"],
+		["Viper’s Milk", "coat_venom", 6, "6fcf3f"],
+		["Rime Tincture", "coat_frost", 6, "9fdcff"],
 		["Soot Suspension", "stealth", 12, "61557e"],
 		["Oasis Reflection", "stealth", 16, "7cc1de"],
 		["Shadow of Vael", "stealth", 21, "b164eb"],

@@ -328,7 +328,7 @@ func send_input(cmd="",i=0):
 			if h.spell!=5 or find_target(h,18,.965)>=0:
 				cost=R.cost(h)
 				h.mp-=cost
-				predicted=R.SPELLS[h.spell]
+				predicted=R.sound(h.spell)
 		if predicted!="": app.audio.play(predicted)
 		_sequence+=1
 		_outbox.append([_sequence,cmd,i,body.rotation.y,float(look_y),float(h.draw),cost,_item_at(h,cmd,i),predicted])

@@ -343,12 +343,19 @@ func actions(a):
 	else:
 		draw_texture_rect(G.icon("torch"),Rect2(1012,582,28,28),false,Color.WHITE if a.light else Color(.65,.65,.65,.62))
 	if not R.two_handed(a): keycap("Offhand",981,586)
+	if a.wpn==5:
+		var cn=a.get("coat","")
+		if cn!="":
+			label({"fire":"Fire","venom":"Venom","frost":"Rime"}[cn]+" ×"+str(a.coat_n),1210,603,52,17,{"fire":GOLD,"venom":Color("8fdc5a"),"frost":TEAL}[cn],2)
+		else: label("[%s] light arrow"%p.key("Coat"),1170,603,92,17,DIM,2)
 	fitted(offhand,1048,603,195,20,GOLD if R.burning(a) else PALE)
 	keycap("Cast",981,620)
 	sprite(R.SPELLS[a.spell],1012,616,28)
 	fitted(R.SPELL_NAMES[a.spell],1048,637,119,20)
 	label("%d MP"%R.cost(a),1164,636,52,17,TEAL if a.mp>=R.cost(a) else RED,2)
 	keycap("Next spell",1221,620)
+	var left_spell=a.get("spell_l",-1)
+	if left_spell>=0: sprite(R.SPELLS[left_spell],1192,611,22)
 	draw_line(Vector2(980,652),Vector2(1245,652),OXIDE)
 	for j in 2:
 		var x=981+j*91

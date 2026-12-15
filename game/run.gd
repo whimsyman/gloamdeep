@@ -11,6 +11,9 @@ var buffer_until=0.0
 var feet=0.0
 var creep=0.0
 var cast_shape="bolt"
+var next_shot_l=0.0
+var slide_v=Vector3.ZERO
+
 func start(game,snapshot={}):
 	app=game
 	p=app.pref
@@ -115,7 +118,8 @@ func build_floor(fresh):
 	cam=Camera3D.new()
 	body.add_child(cam)
 	cam.position.y=1.45
-	cam.near=.03
+	cam.near=.04
+	cam.far=70.0
 	cam.current=true
 	torch=OmniLight3D.new()
 	cam.add_child(torch)
@@ -244,8 +248,33 @@ func press(cmd):
 				body.velocity.y=5.25
 				app.audio.play("jump",.65)
 		"Attack","Cast": attempt(cmd)
+		"Cast left": attempt_left()
 		"Pack","Hero","Skills","Journal","Map": app.show_page(cmd.to_lower())
 		_: action(cmd)
+
+func cast_gap(s):
+	if s==7: return .22
+	if s==h.get("spell_l",-1) and h.spell==s: return .3
+	return .65
+
+func attempt_left():
+	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
+	var s=h.get("spell_l",-1)
+	if s<0 or s not in h.spells:
+		app.hud.tell("Nothing in your left hand   •   [%s] to choose"%p.key("Next left spell"))
+		return
+	if t<next_shot_l or (host and h.cd>.018 and h.get("last_hand","")=="L"): return
+	if h.mp<R.cost(h,s):
+		app.hud.tell("Need %d more mana"%ceili(R.cost(h,s)-h.mp))
+		return
+	if s==5 and find_target(h,18,.965)<0:
+		app.hud.tell("Aim at a foe")
+		return
+	drawing=false
+	cast_shape=R.shape(s)
+	pulse=1.0
+	next_shot_l=t+(.22 if s==7 else (.3 if s==h.spell else .65))
+	action("Cast left")
 
 func attempt(cmd):
 	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
@@ -269,10 +298,10 @@ func attempt(cmd):
 			app.hud.tell("Aim at a foe")
 			return
 		drawing=false
-		cast_shape=R.SPELLS[h.spell]
+		cast_shape=R.shape(h.spell)
 		pulse=1.0
 	else: swing=1.0
-	next_shot=t+(.65 if cmd=="Cast" else R.speed(h))
+	next_shot=t+(cast_gap(h.spell) if cmd=="Cast" else R.speed(h))
 	action(cmd)
 
 func bow_input(dt,active):
@@ -310,6 +339,8 @@ func move(dt):
 			primed=""
 			attempt(pending)
 		elif app.held("Attack"): attempt("Attack")
+		if h.spell==7 and app.held("Cast"): attempt("Cast")
+		if h.get("spell_l",-1)==7 and app.held("Cast left"): attempt_left()
 	else: primed=""
 	bow_input(dt,active)
 	var speed=3.6+minf(1.6,h.stats[1]*.072)
@@ -324,8 +355,23 @@ func move(dt):
 	if drawing: speed*=.68
 	if h.stagger>0: speed*=.61
 	var v=body.basis*dir*speed
+	if h.get("slick",false) and not h.swimming:
+		# Frost: momentum carries; steering and braking are slow.
+		slide_v=slide_v.move_toward(v,dt*(2.3 if v.length()>.1 else 1.1))
+		if h.stagger>0: slide_v*=1.0+dt*.2
+		v=slide_v
+	else: slide_v=v
 	body.velocity.x=v.x
 	body.velocity.z=v.z
+	for wall in hazards:
+		if wall.kind!="icewall": continue
+		var away=Vector3(body.position.x-wall.pos.x,0,body.position.z-wall.pos.z)
+		if away.length()<wall.radius+.35 and away.length()>.001:
+			var dir_out=away.normalized()
+			var inward=body.velocity.x*dir_out.x+body.velocity.z*dir_out.z
+			if inward<0:
+				body.velocity.x-=dir_out.x*inward
+				body.velocity.z-=dir_out.z*inward
 	if h.swimming:
 		var direction=0.0
 		if active:
@@ -423,8 +469,8 @@ func _process(dt):
 	if lamp and h.worn.has("light"): torch.light_color=torch.light_color.lerp(Color(Catalog.item(h.worn.light).color),.61)
 	hands.visible=h.hp>0
 	# paint.gdshader already decouples foreground projection from the world FOV.
-	app.models.pose(hands,t,stride*motion,swing,block,pulse,cast_shape if pulse>0 else R.SPELLS[h.spell],pull,stroke)
-	if block>0 and "shield" not in h.worn and not R.two_handed(h):
+	app.models.pose(hands,t,stride*motion,swing,block,pulse,cast_shape if pulse>0 else R.shape(h.spell),pull,stroke)
+	if block>0 and "shield" not in h.worn and not R.two_handed(h) and h.wpn!=5:
 		var rig=hands.get_meta("rig")
 		rig.guard.visible=false
 		rig.main.rotation.z+=block*1.0

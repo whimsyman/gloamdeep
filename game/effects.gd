@@ -4,7 +4,7 @@ const COLORS={
 	"seal":"ed3d24","fire":"ff772c","frost":"9edcfa","ice":"88bbd0","thunder":"d5b6ff","shock":"caa0fd",
 	"drain":"df3654","shadow":"9879cd","heal":"ccdf8b","bolt":"78e7cf","staff":"c9a9df",
 	"bow":"e9d4a6","steam":"b9c8bf","blood":"91211e","sever":"8b161c","bone":"dad0b1",
-	"metal":"ffe18c","stone":"f4b470","wood":"9f7045","shatter":"ae7853","splash":"93c7d6"
+	"metal":"ffe18c","stone":"f4b470","wood":"9f7045","shatter":"ae7853","splash":"93c7d6","water":"5fb4e8"
 }
 var fields=[]
 var rng=RandomNumberGenerator.new()
@@ -339,6 +339,7 @@ func flame(parent,at,width,height):
 	return v
 
 func ground(field):
+	if field.kind=="icewall": return icewall_node(field)
 	var node=Node3D.new()
 	node.position=field.pos+Vector3.UP*.034
 	node.set_meta("surface",field.kind)
@@ -379,6 +380,31 @@ func ground(field):
 		glow.name="Glow"
 	return node
 
+func icewall_node(field):
+	var node=Node3D.new()
+	node.position=field.pos
+	node.set_meta("surface",field.kind)
+	node.set_meta("rad",field.radius)
+	add_child(node)
+	var m=StandardMaterial3D.new()
+	m.albedo_color=Color(.62,.86,1.0,.64)
+	m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness=.12
+	m.emission_enabled=true
+	m.emission=Color(.3,.6,.9)
+	m.emission_energy_multiplier=.45
+	for i in 5:
+		var b=MeshInstance3D.new()
+		b.mesh=BoxMesh.new()
+		var tall=1.5+.5*sin(i*2.1)
+		b.mesh.size=Vector3(.85,tall,.85)
+		b.material_override=m
+		var ang=i*TAU/5.0
+		b.position=Vector3(cos(ang),0,sin(ang))*field.radius*.62+Vector3.UP*tall*.5
+		b.rotation=Vector3(0,ang+.4,0)
+		node.add_child(b)
+	return node
+
 func update(list,t):
 	if DisplayServer.get_name()=="headless": return
 	while fields.size()>list.size(): fields.pop_back().queue_free()
@@ -393,7 +419,7 @@ func update(list,t):
 		if not node.visible: continue
 		node.position=f.pos+Vector3.UP*.038
 		node.scale=Vector3.ONE*clampf(f.life*2,.001,1)
-		if f.kind=="ice": continue
+		if f.kind in ["ice","icewall"]: continue
 		node.get_node("Glow").light_energy=(1.84+.18*sin(t*16.74)+.13*sin(t*26.7))*node.scale.x
 		if f.kind=="shock" and t>=node.get_meta("arc_time",0.0):
 			node.set_meta("arc_time",t+.159)

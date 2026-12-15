@@ -50,7 +50,17 @@ func _ready():
 	effect.material=ShaderMaterial.new()
 	effect.material.shader=preload("res://ui/horror.gdshader")
 	layer.add_child(effect)
-	for target in [menu,hud]:
+	var touch=preload("res://ui/touch.gd").new()
+	touch.app=self
+	pref.touch=touch
+	var pad_script=load("res://ui/pad.gd")
+	if pad_script!=null and pad_script.can_instantiate():
+		var pad=pad_script.new()
+		pad.app=self
+		pad.p=pref
+		pref.pad=pad
+		add_child(pad)
+	for target in [menu,hud,touch]:
 		target.app=self
 		target.p=pref
 		target.size=Vector2(1280,720)
@@ -165,6 +175,7 @@ func held(action):
 
 func _input(e):
 	if not is_inside_tree(): return
+	if pref.touch!=null and pref.touch.active and screen=="play" and (e is InputEventMouseMotion or e is InputEventMouseButton) and e.device==-1: return
 	if screen=="play" and e is InputEventMouseMotion:
 		if _capture_frame==Engine.get_process_frames() or background_online: return
 		run.look(e.screen_relative if e.screen_relative!=Vector2.ZERO else e.relative)

@@ -6,7 +6,7 @@ const ROWS=[
 	[["Window mode","window",["Windowed","Borderless","Fullscreen"]],["Window size","size",["960 × 540","1280 × 720","1600 × 900","1920 × 1080","2560 × 1440"]],["Vertical sync","vsync"],["Frame limit","limit",["30","60","90","120","144","Unlimited"]],["3D resolution","scale",["50%","75%","100%"]],["Edge smoothing","aa",["Off","MSAA 2×","MSAA 4×","MSAA 8×"]],["Torch brightness","light",40,180,"%"],["Field of view","fov",55,105,"°"]],
 	[["Master volume","master",0,100,"%"],["Music","music",0,100,"%"],["Effects","sounds",0,100,"%"],["Ambience","ambience",0,100,"%"],["Menu sounds","ui",0,100,"%"],["Mute in background","muted"]],
 	[["New run difficulty","difficulty",R.DIFFICULTIES],["Show story on descent","stories"],["Auto-loot nearby coins & draughts","auto"],["Head bob","bob",0,100,"%"],["Camera shake","shake",0,100,"%"],["Hit flashes","flash"],["Blood and dismemberment","gore"],["Friendly fire in new hosted games","friendly"]],
-	[["Mouse sensitivity","sensitivity",1,140,"%"],["Invert vertical look","invert"],["Toggle sprint","toggle"]],
+	[["Input device","input",["Auto","Controller","Keyboard & mouse"]],["Mouse sensitivity","sensitivity",1,140,"%"],["Controller look speed","padlook",20,200,"%"],["On-screen touch controls","touch"],["Invert vertical look","invert"],["Toggle sprint","toggle"]],
 	[],
 	[["Minimap","minimap"],["Damage numbers","numbers"],["Party nametags","names"],["Crosshair","cross",["Diamond","Dot","Large","Hidden"]],["Show controls","tips"],["Show frame rate","fps"]],
 	[["PS2 horror shader","ps2"],["Lens distortion","distortion"],["Film grain","grain"]]
@@ -19,11 +19,11 @@ func settings():
 	if tab==4:
 		for i in p.keys.size():
 			var k=p.keys.keys()[i]
-			var x=155+i/11*505
-			var y=192+i%11*34
-			text(k,x,y,222,31,20)
-			btn("Press a key" if wait_key==k else p.key(k),x+218,y,235,31,listen.bind(k),wait_key==k,19)
-		text("Select an action, then press a key or mouse button. Esc cancels. Keys 1–6 select weapons.",135,574,996,26,18,PALE,BODY,1)
+			var x=155+i/14*505
+			var y=192+i%14*28
+			text(k,x,y,222,27,20)
+			btn("Press a key" if wait_key==k else p.key(k),x+218,y,235,27,listen.bind(k),wait_key==k,19)
+		text("Select an action, then press a key or mouse button. Esc cancels. Keys 1–6 select weapons.",135,618,996,26,18,PALE,BODY,1)
 	else:
 		for i in ROWS[tab].size():
 			var row=ROWS[tab][i]

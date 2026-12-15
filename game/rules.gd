@@ -43,10 +43,10 @@ const SCHOOLS = [0,1,0,2,2,3]
 const SKILLS = ["Blades","Axes","Blunt","Archery","Blocking","Fortitude","Athletics","Stealth","Sorcery","Restoration","Illusion","Alchemy"]
 const TRAITS = ["Sword and dagger damage","Axe damage","Mace and staff damage","Bow damage","Guard strength","Maximum health","Stamina recovery","Sneak speed","Offensive magic","Healing spells","Shadow duration","Potion strength"]
 const MASTERY = ["+10% critical","Opening blow +30%","Longer staggers","Long shots +25%","Lower guard cost","+12 health","Cheaper sprint","Ambush refills stamina","+12% spell damage","+10 healing","+4s shadow veil","18% to save a dose"]
-const SPELLS = ["bolt","fire","frost","thunder","heal","drain","shadow"]
-const SPELL_NAMES = ["Force bolt","Cinder burst","Frost shard","Chain lightning","Healing light","Life drain","Shadow veil"]
-const COST = [6,12,9,15,12,10,14]
-const INFO = ["Instant arcane strike","Ignite ground or a cluster of enemies","Freeze the floor to trip pursuing foes","Stun up to 3 targets","Recover missing health","Steal a foe’s vitality","Hide from foes until you strike"]
+const SPELLS = ["bolt","fire","frost","thunder","heal","drain","shadow","water"]
+const SPELL_NAMES = ["Force bolt","Cinder burst","Frost shard","Chain lightning","Healing light","Life drain","Shadow veil","Tidal hose"]
+const COST = [6,12,9,15,12,10,14,2]
+const INFO = ["Instant arcane strike","Ignite ground or a cluster of enemies","Freeze the floor to trip pursuing foes","Stun up to 3 targets","Recover missing health","Steal a foe’s vitality","Hide from foes until you strike","Soak foes. Frost freezes them, lightning chains, fire makes steam"]
 const ITEMS = ["potion","mana","bread","map"]
 const TOWN = {
 	"smith":["Harl of Karn","My people cast the king’s clock. I still have the dies. Let me put the metal to better use.","Reforge held weapon   /   18 gold"],
@@ -115,7 +115,7 @@ static func create(cfg,loop=0):
 		"items":[weapon,28+job,38+race%8],"worn":{"weapon":weapon},"haste":0.0,"ward":0,"stash":[],"pages":0,"trade":0,
 		"rank":[0,0,0,0,0,0,0,0,0,0,0,0],"use":[0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.,0.],
 		"wpn":w,"gear":[0,0,0,0,0,0],"armor":int(job==0),"gold":12,"bag":[3,2,2,0],
-		"spell":4 if job==4 else 0,"spells":[0,4],"kills":0,"notes":[],"opened":0,
+		"spell":4 if job==4 else 0,"spell_l":-1,"spells":[0,4],"kills":0,"notes":[],"opened":0,
 		"hp":1.0,"mp":1.0,"st":1.0,"stealth":0.0,"rest":0.0,"guard":false,"sneak":false,
 		"pos":Vector3.ZERO,"yaw":0.0,"attack":0.0,"cast":0.0,"hurt":0.0,"cd":0.0,"quest":0,"mapped":false
 	}
@@ -126,6 +126,9 @@ static func create(cfg,loop=0):
 	if job==3: h.spells.append_array([1,2])
 	if job==7: h.spells.append_array([5,6]); h.spell=5
 	if job==9: h.spells.append_array([1,2]); h.spell=1; h.bag[1]+=2
+	if job in [3,7,9]:
+		h.spells.append(7)
+		h.spell_l=7
 	if job in [0,4,6,8]:
 		var shield=26 if job in [0,8] else 27
 		h.items.append(shield)
@@ -141,7 +144,7 @@ static func create(cfg,loop=0):
 	return h
 
 static func upgrade(a):
-	var defaults={"quick":[-1,-1,-1,-1,-1,-1],"cells":[],"swimming":false,"draw":0.0,"breath":18.0,"mana_wait":0.0,"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false}
+	var defaults={"quick":[-1,-1,-1,-1,-1,-1],"cells":[],"swimming":false,"draw":0.0,"breath":18.0,"mana_wait":0.0,"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false,"coat":"","coat_n":0,"coat_t":0.0,"spell_l":-1}
 	a.merge(defaults)
 	if "weapon" not in a.worn: a.wpn=0
 	else: a.quick[a.wpn]=a.worn.weapon
@@ -196,7 +199,7 @@ static func hands_needed(item):
 	return 2 if item.kind=="weapon" and (item.base=="bow" or item.shape in ["greatsword","greataxe"]) else 1
 
 static func two_handed(a):
-	return a.wpn==5 or a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5]
+	return a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5]
 
 static func weapon_in_pack(a,family):
 	var saved=a.quick[family] if "quick" in a else -1
@@ -211,7 +214,7 @@ static func burning(a):
 	return a.light and not two_handed(a) and not a.swimming
 
 static func shielding(a):
-	return "shield" in a.worn and not two_handed(a)
+	return "shield" in a.worn and not two_handed(a) and a.wpn!=5
 
 static func appearance(a):
 	var offhand="torch"
@@ -219,19 +222,25 @@ static func appearance(a):
 	if not burning(a):
 		offhand=Catalog.item(a.worn.shield).shape if "shield" in a.worn else "none"
 	var outfit=a.worn.duplicate()
-	if two_handed(a):
+	if two_handed(a) or a.wpn==5:
 		outfit.erase("shield")
 		outfit.erase("light")
 		offhand="none"
 	return {"palette":a.palette,"face":a.face,"worn":outfit,"guard":shielding(a),"two_handed":two_handed(a),"unarmed":"weapon" not in a.worn,
-		"offhand":offhand,"spell":SPELLS[a.spell],"race":RACES[a.race]}
+		"offhand":offhand,"spell":shape(a.spell),"race":RACES[a.race]}
 
 static func hp(h): return 48 + 6*h.stats[2] + 5*(h.level-1) + h.rank[5]*2 + mini(h.loop,5)*4 + (12 if h.rank[5]>=5 else 0)
 static func mp(h): return 16 + h.stats[3]*5 + h.level*2
 static func stamina(h): return 60 + h.stats[2]*5 + h.level*2
 static func need(h): return 36 + h.level*14
 static func skill_need(h,i): return (5+h.rank[i]*2)*[1,1,1,1,.8,2.5,3,1,.7,.5,.4,.45][i]
-static func cost(h): return maxi(2,(COST[h.spell] - (2 if h.job==3 else 0)) / (2 if h.job==4 and h.spell==4 else 1))
+static func cost(h,s=-1):
+	var k=h.spell if s<0 else s
+	return maxi(2,(COST[k] - (2 if h.job==3 else 0)) / (2 if h.job==4 and k==4 else 1))
+
+static func shape(i): return "frost" if SPELLS[i]=="water" else SPELLS[i]
+
+static func sound(i): return "splash" if SPELLS[i]=="water" else SPELLS[i]
 static func crit(h): return mini(55,5+2*h.stats[4])
 static func atk(h):
 	var w = h.wpn

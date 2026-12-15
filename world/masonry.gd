@@ -218,9 +218,9 @@ func _dress(g: Geometry,c: Vector2i,p: Vector3,h: float,id: int) -> void:
 			g.block(side*.81,h-.215,0,.065,.081,2,BRASS)
 	if c not in _level.liquids:
 		if theme in ["throne","banquet","chapel"] and local.x==0:
-			g.face(p+Y*.009,X*1.49,-Z*2,Color.WHITE,Tiles.CARPET)
+			g.face(p+Y*.016,X*1.49,-Z*2,Color.WHITE,Tiles.CARPET)
 		if (formal or c in _level.vaults) and local==Vector2i.ZERO:
-			g.face(p+Y*.017,X*1.86,-Z*1.86,Color.WHITE,Tiles.GLYPH,Vector2.ONE,.33)
+			g.face(p+Y*.024,X*1.86,-Z*1.86,Color.WHITE,Tiles.GLYPH,Vector2.ONE,.33)
 	if local!=Vector2i.ZERO: return
 	if formal or theme in ["banquet","library","treasury","scriptorium"]:
 		# A vaulted chamber's chandelier casts a warm or votive light.
@@ -292,7 +292,7 @@ func _tile(g: Geometry, p: Vector3, h: float, nave: bool, id: int, mask: int, sl
 	if wet:
 		return
 	if carpet:
-		g.face(p + 0.009 * Y, X * 1.56, -Z * 2, Color.WHITE, Tiles.CARPET)
+		g.face(p + 0.016 * Y, X * 1.56, -Z * 2, Color.WHITE, Tiles.CARPET)
 	if nave and _mine:
 		Relics.rails(g)
 	if nave and _name == "Sand Labyrinth" and p.z != 0:

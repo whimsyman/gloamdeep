@@ -211,6 +211,15 @@ func _doors() -> void:
 				continue
 			if _level.liquids.has(c):
 				continue
+			# Skip wide openings: a door there would leave an open path right beside it.
+			var side := Vector2i(d.y,d.x)
+			var wide := false
+			for s: int in [-1,1]:
+				var q: Vector2i = c+side*s
+				if _level.cells.has(q) and _level.cells.has(q+d):
+					wide = true
+			if wide:
+				continue
 			chances.append([c,d])
 	_mix(chances)
 	for entry in chances:
