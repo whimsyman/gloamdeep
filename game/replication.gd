@@ -64,7 +64,7 @@ func unpack(data):
 	actors=data.actors
 	mobs=data.mobs
 	for actor in actors.values():
-		if not actor.has("cd_l") or not actor.has("spell_l"): R.upgrade(actor)
+		if not actor.has("cd_l") or not actor.has("spell_l") or not actor.has("dodge") or not actor.has("rites"): R.upgrade(actor)
 	for m in mobs:
 		if not m.has("home"): m.home=m.pos
 		if not m.has("rage"): m.rage=false
@@ -191,6 +191,7 @@ func network(id,data):
 				if data.get("depth")==depth and data.get("town")==town and data.get("pos") is Vector3 and data.pos.is_finite() and world.cells.has(world.cell(data.pos)):
 					body.position=data.pos
 					body.velocity=Vector3.ZERO
+					cancel_gesture()
 					h.pos=body.position
 			"state":
 				if Checkpoint.valid_state(data,me) and data.seed==run_seed and data.get("campaign")==app.progress.campaign:
@@ -229,7 +230,7 @@ func _receive_input(id,data):
 	var deep=world.water_depth(a.pos)
 	a.swimming=deep>1.25 and deep+world.floor_y(a.pos)-a.pos.y>1.25
 	var was_guarding=a.guard
-	a.guard=data.get("guard",false)==true and not a.swimming and a.st>=2 and a.stagger<=0 and a.attack<.55 and a.cast<.55
+	a.guard=data.get("guard",false)==true and not a.swimming and a.st>=2 and a.stagger<=0 and a.attack<.55 and a.cast<.55 and a.dodge<=0
 	if was_guarding!=a.guard: net_t=0.0
 	a.sneak=data.get("sneak",false)==true and not a.swimming
 	a.sprint=data.get("sprint",false)==true and not a.swimming and not a.guard and not a.sneak and a.st>1
@@ -304,6 +305,8 @@ func _receive_state(data):
 			if h.wpn==5 and h.stagger<=0: h.draw=local_draw
 			for command in _outbox:
 				h.mp=maxf(0,h.mp-command[6])
+				if command[1]=="Dodge": h.st=maxf(0,h.st-R.evade_cost(h))
+				if command[1]=="Leap": h.st=maxf(0,h.st-R.jump_cost(h))
 		while view_objects.size()<objects.size(): add_prop(objects[view_objects.size()])
 		if watching and old_state!=ui_signature(): _refresh_page=app.screen
 	if fittings_changed: world.update_features(feature_states,0.0)
@@ -348,7 +351,7 @@ func send_input(cmd="",i=0):
 			predicted=R.WEAPONS[h.wpn]
 		elif cmd in ["Cast","Cast left"] and not h.guard and h.stagger<=0:
 			var spell=h.spell_l if cmd=="Cast left" else h.spell
-			if spell in h.spells and h.mp>=R.cost(h,spell) and (spell!=5 or find_target(h,18,.965)>=0):
+			if spell in h.spells and h.mp>=R.cost(h,spell) and spell_error(h,spell)=="":
 				cost=R.cost(h,spell)
 				h.mp-=cost
 				predicted=R.sound(spell)
@@ -364,6 +367,8 @@ func send_input(cmd="",i=0):
 	app.room.send(packet,app.room.host_id)
 
 
+func cancel_gesture():
+	pass
 func build_floor(_fresh):
 	pass
 func move_stats(_id,_a,_b):

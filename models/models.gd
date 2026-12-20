@@ -663,17 +663,25 @@ func _first_person(kind:String,tier:int,look:Dictionary):
 	_shield(small,look.get("shield_tint","723831"),look.get("shield_grade",1))
 
 func _aim_sleeve(joint:Node3D,hand:Node3D,side:int):
-	var wrist := hand.transform*Vector3(2.04*side,-2.19,4.0)
+	var wrist := hand.transform*Vector3(2.04*side*signf(hand.basis.determinant()),-2.19,4.0)
 	var elbow := Vector3(side*29,-34,-9)
 	var direction := elbow-wrist
 	joint.transform = Transform3D(Basis(Quaternion(Vector3.UP,direction.normalized())).scaled_local(Vector3(1.26,direction.length(),1.26)),wrist)
 
-const SPELL_COLORS = {"bolt":"699fff","fire":"ff6121","frost":"52f4ff","thunder":"c1a2ff","heal":"ffe06e","drain":"ff2951","shadow":"a854fa","water":"19e6b6"}
+const SPELL_COLORS = RULES.Book.COLORS
 const SPELL_DIGITS = {
 	"bolt":[0.0,0.03,1.31,1.41],"fire":[0.53,0.77,0.83,0.71],
 	"frost":[0.0,0.03,0.09,0.0],"thunder":[0.0,1.3,1.31,0.0],
 	"heal":[0.37,0.38,0.47,0.56],"drain":[0.51,0.65,0.87,1.19],
-	"shadow":[1.3,0.04,0.01,1.2],"water":[0.05,0.29,0.63,0.93]
+	"shadow":[1.3,0.04,0.01,1.2],"water":[0.05,0.29,0.63,0.93],
+	"briar":[.1,.52,.11,1.08],"peal":[.92,.96,.94,.92],
+	"moths":[.04,.88,.91,.24],"glass":[.17,.06,.02,.56],
+	"lance":[.0,1.1,1.26,1.32],"hook":[.57,1.14,1.31,1.18],
+	"gale":[.12,.02,.57,.74],"well":[.45,.22,.19,.27],
+	"watch":[.07,.24,1.22,.87],"starfall":[.85,.05,.8,1.18],
+	"clock":[.0,.73,.92,1.16],"blight":[.23,.71,.42,.68],
+	"tithe":[1.21,.16,.28,.94],"brand":[.06,.06,.89,.22],
+	"thread":[.64,.12,1.32,1.27],"eclipse":[.98,.69,.66,1.18]
 }
 
 func _spell_mesh(key:String) -> Mesh:
@@ -682,6 +690,15 @@ func _spell_mesh(key:String) -> Mesh:
 	_start()
 	_part("glyph")
 	var white := "ffffff"
+	if RULES.Book.STROKES.has(key) and key not in RULES.SPELLS.slice(0,8):
+		for stroke in RULES.Book.STROKES[key]:
+			for k in range(2,stroke.size(),2):
+				var a:=Vector3(stroke[k-2]-7,7-stroke[k-1],0)*.49
+				var b:=Vector3(stroke[k]-7,7-stroke[k+1],0)*.49
+				_tube(a,b,.235,.17,white,1.0)
+				_orb(a.x,a.y,0,.24,.24,.21,white,1.0)
+		_bake(id)
+		return _cache[id].glyph.mesh
 	match key:
 		"fire":
 			for i in range(-2,3):
@@ -762,6 +779,9 @@ func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
 		if key=="drain": angle += push*0.37
 		elif key=="fire": angle *= 1-push*0.85
 		elif key=="water": angle += charge*0.15*sin(time*9.0-i*1.17)
+		elif key in ["briar","moths","blight","thread"]: angle+=charge*.32*sin(time*9.7+i*1.4)
+		elif key in ["hook","eclipse","tithe"]: angle=lerpf(angle,1.49,push*.72)
+		elif key in ["peal","lance","starfall","glass"]: angle*=1.0-push*.83
 		var hinge := Vector3(-2.1,1.69-1.13*i,0.93)
 		var curl := Basis(Vector3.UP,-angle)
 		r["finger"+str(i)].transform = Transform3D(curl,hinge-curl*hinge)
@@ -787,6 +807,65 @@ func _gesture(r:Dictionary,key:String,time:float,charge:float,push:float):
 			r.palm.rotation.y -= 0.84*push
 			tilt = -time*3.03
 		"shadow": r.palm.rotation += Vector3(0.32,-0.67,-0.31)
+		"briar":
+			r.palm.position+=Vector3(-2.3,4.7*push-2.3,1.9)*charge
+			r.palm.rotation+=Vector3(.37,-.18,-.81)
+		"peal":
+			r.palm.position.z-=7.5*push
+			r.palm.rotation.y+=.7*push
+			tilt=sin(time*19)*.21
+		"moths":
+			r.palm.position.y+=charge*(2.65+sin(time*8.4))
+			r.palm.rotation.z-=1.35
+			tilt=cos(time*9.2)*.3
+		"glass":
+			r.palm.position+=Vector3(3.1,1.7,1.6)*charge
+			r.palm.rotation+=Vector3(.21,-.44,-1.33*push)
+		"lance":
+			r.palm.position+=Vector3(3.2,.77,-9.0)*push
+			r.palm.rotation+=Vector3(.23,.19,-.06)
+			tilt=-.36
+		"hook":
+			r.palm.position+=Vector3(-1.52,-2.45,10.9)*push
+			r.palm.rotation+=Vector3(.74*push,-.27,.21)
+			tilt=-push*1.1
+		"gale":
+			r.palm.position.x+=charge*4.3-7.5*push
+			r.palm.rotation.z-=.86+.3*push
+			tilt=-.46+push*.74
+		"well":
+			r.palm.position.y+=6.2*push-3.4*charge
+			r.palm.rotation+=Vector3(-.86,.34,-.37)
+		"watch":
+			r.palm.rotation+=Vector3(.45,-.34,.71)
+			r.palm.position.z-=4.4*push
+		"starfall":
+			r.palm.position.y+=5.34*charge-8.22*push
+			r.palm.rotation.x-=.52*push
+			tilt=.7*push
+		"clock":
+			tilt=roundf(time*5)*TAU/12.0
+			r.palm.rotation.y-=.15
+			r.palm.position+=Vector3(cos(tilt),sin(tilt),.7)*charge*1.22
+		"blight":
+			r.palm.position+=Vector3(-2.7,-3.4,-2.7)*charge
+			r.palm.rotation+=Vector3(-.27,.44,-1.17)
+		"tithe":
+			r.palm.position+=Vector3(4.4,-1.72,6.4)*push
+			r.palm.rotation+=Vector3(.15,-.63,-1.67)
+			tilt=.04*sin(time*25.0)
+		"brand":
+			r.palm.position+=Vector3(3.7,2.5,-6.2)*push
+			r.palm.rotation+=Vector3(.63,.52,-1.0)
+			tilt=PI*.5*push
+		"thread":
+			r.palm.rotation+=Vector3(.35,.65,-.47)
+			r.palm.position.x+=sin(time*4.8)*3.72*charge
+			tilt=cos(time*4.8)*.34
+		"eclipse":
+			r.palm.position+=Vector3(2.3,3.6,4.1)*push
+			r.palm.rotation+=Vector3(-.59,-.74,-.69)*charge
+			tilt=time*1.53
 		_: tilt = time*2.9
 	var radius := 0.66+0.08*cos(time*2.74)+charge*0.84
 	var offset := Vector3(2.26,7.72+push*1.93,-8.51-8.21*push)
@@ -861,7 +940,9 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 	rig.main.rotation = rot
 	rig.main.scale = Vector3.ONE*size
 	if not paired and not viewmodel.get_meta("has_guard",false): guard=0.0
-	var shield_amt := clampf((0.51 if shield else 0.0)+(0.49 if shield else 1.0)*guard,0,1)*(1-cast_wave)
+	var right_cast:bool=cast_wave>.22 and viewmodel.get_meta("cast_hand","L")=="R"
+	var lower_left:=0.0 if right_cast else cast_wave
+	var shield_amt := clampf((0.51 if shield else 0.0)+(0.49 if shield else 1.0)*guard,0,1)*(1-lower_left)
 	rig.guard.visible = shield_amt>0.01
 	rig.guard.position = Vector3(-27.6+10.4*shield_amt+wave*0.52,-43.5+33.05*shield_amt+rise,-36.9-2.81*shield_amt)
 	rig.guard.rotation = Vector3(-0.16,PI+0.59-0.31*shield_amt,0.17+wave*0.04)
@@ -876,7 +957,7 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 		rig.off.rotation = Vector3(-0.11,0.48,-0.06)
 		rig.held.visible = false
 	else:
-		rig.off.position.y -= smoothstep(0,0.43,guard)*22.5+cast_wave*20
+		rig.off.position.y -= smoothstep(0,0.43,guard)*22.5+lower_left*20
 		rig.held.visible = true
 	var casting := (offhand=="magic" and guard<0.42 and not paired) or cast_wave>0.22
 	rig.off.visible = not casting and (offhand!="none" or shield_amt>0.42)
@@ -886,6 +967,7 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 		rig.palm.position.y -= 20.6*(1-smoothstep(0.21,0.72,cast_wave))
 	else:
 		rig.palm.position.y -= 20.6*smoothstep(0,0.42,guard)
+	rig.palm.basis=Basis.IDENTITY
 	rig.palm.rotation = Vector3(0.58+0.37*cast_push,0.37+cast_push*0.18,-0.51+cast_wave*0.62)
 	rig.palm.scale = Vector3.ONE*1.29
 	if casting:
@@ -915,9 +997,19 @@ func pose(viewmodel:Node3D,time:float,move:float,attack:float,block:float,cast:f
 				rig.palm.rotation = Vector3(0.18,0.31+sin(stroke)*0.51,-1.44)
 	rig.spell.visible = casting
 	if rig.has("flame0"): _flicker(rig,time,wave*0.13)
-	_aim_sleeve(rig.sleeve1,rig.main,1)
-	rig["sleeve-1"].visible = rig.palm.visible or rig.off.visible
-	_aim_sleeve(rig["sleeve-1"],rig.palm if rig.palm.visible else rig.off,-1)
+	rig.main.visible=not right_cast
+	if right_cast:
+		# Reflect the hand at the camera plane. Reflect the glyph again in
+		# its own plane so its inscription stays legible from either hand.
+		var mirror=Basis.FLIP_X
+		rig.palm.position.x*=-1.0
+		rig.palm.basis=mirror*rig.palm.basis
+		rig.spell.basis=rig.spell.basis*mirror
+		rig.off.visible=not paired and offhand in ["torch","lantern","shield","buckler"]
+		_aim_sleeve(rig.sleeve1,rig.palm,1)
+	else: _aim_sleeve(rig.sleeve1,rig.main,1)
+	rig["sleeve-1"].visible = (rig.palm.visible and not right_cast) or rig.off.visible
+	_aim_sleeve(rig["sleeve-1"],rig.palm if rig.palm.visible and not right_cast else rig.off,-1)
 	if viewmodel.has_meta("hidden_limbs"):
 		var hidden:Dictionary = viewmodel.get_meta("hidden_limbs")
 		if hidden.get("arm1",false):

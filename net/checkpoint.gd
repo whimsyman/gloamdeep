@@ -38,6 +38,8 @@ static func _actor(a) -> bool:
 	for k in ["items","spells","stats","gear","rank","bag","stash","use","notes"]:
 		if not a.get(k) is Array: return false
 	if a.stats.size()!=5 or a.gear.size()!=6 or a.rank.size()!=12 or a.use.size()!=12 or a.bag.size()!=4 or a.spells.is_empty(): return false
+	if not a.get("notches",0) is int or a.get("notches",0) not in [0,1,2]: return false
+	if a.has("rites") and (not a.has("glass_time") or not a.has("wind") or not a.has("glass") or not a.has("sight")): return false
 	if a.level<1 or a.spells.size()>R.SPELLS.size(): return false
 	var left=a.get("spell_l",-1)
 	if not left is int or (left!=-1 and left not in a.spells): return false
@@ -48,7 +50,7 @@ static func _actor(a) -> bool:
 		if not a.get(field,false) is bool: return false
 	for field in ["shop","chest"]:
 		if not a.get(field,-1) is int: return false
-	for field in ["cd_l","draw","pitch","mana_wait","breath","parry","guard_recovery","riposte","noise","slip_t","stagger","hose_t","coat_t"]:
+	for field in ["glass","glass_time","wind","sight","dodge","dodge_cd","cd_l","draw","pitch","mana_wait","breath","parry","guard_recovery","riposte","noise","slip_t","stagger","hose_t","coat_t"]:
 		if not _number(a.get(field,0)): return false
 	for field in ["cd","rest","stealth","haste","hurt","attack","cast","gold","xp","yaw","loop","armor","ward","hp","mp","st","talents","points","quest","pages","kills","opened","trade"]:
 		if not _number(a.get(field)): return false
@@ -152,7 +154,8 @@ static func valid_state(state,me:String) -> bool:
 		if not fire is Dictionary or not _number(fire.get("t")) or not fire.get("id") is String: return false
 	for field in state.get("hazards",[]):
 		if not field is Dictionary or not _position(field.get("pos")): return false
-		if field.get("kind") not in ["fire","ice","shock","icewall"] or not field.get("id") is String: return false
+		if field.get("kind") not in (["fire","ice","shock","icewall"]+R.Book.PERSIST) or not field.get("id") is String: return false
+		if not field.get("bloom",false) is bool: return false
 		for key in ["life","radius","power","tick"]:
 			if not _number(field.get(key)): return false
 	for seal in state.get("sigils",[]):
@@ -170,6 +173,8 @@ static func valid_state(state,me:String) -> bool:
 		for key in ["burn","tripped","rise","hp","max","yaw"]:
 			if not _number(o.get(key,0)): return false
 		if o.has("tripped") and not o.get("fired") is bool: return false
+		if o.kind=="chime" and (not o.get("voice") is int or o.voice not in [0,1,2] or not _number(o.get("rung",0)) or state.get("town",false)): return false
+		if o.has("score") and (o.kind!="chest" or not o.score is int or o.score<0 or o.score>5 or state.get("town",false)): return false
 		if o.kind=="drop" and not _item(o.get("item")): return false
 		if o.has("panel") and (not o.panel is int or o.panel<0 or o.panel>=features.size()): return false
 		if o.has("contents"):
@@ -192,7 +197,7 @@ static func valid_state(state,me:String) -> bool:
 		for key in ["push","aim","home","patrol"]:
 			if m.has(key) and not _position(m[key]): return false
 		if m.get("players",1) not in [1,2,3,4] or not m.get("variant",0) is int: return false
-		for key in ["memory","roam","warn","wet","frozen","clock","fall","slipped","swing_time"]:
+		for key in ["dilation","brand","echo_power","memory","roam","warn","wet","frozen","clock","fall","slipped","swing_time"]:
 			if not _number(m.get(key,0)): return false
 		if not _number(m.get("bleed",0)) or not _number(m.get("ticks",0)): return false
 		if m.get("bleed",0)>0 and not _number(m.get("blood_tick")): return false

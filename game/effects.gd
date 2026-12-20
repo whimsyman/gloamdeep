@@ -1,6 +1,8 @@
 extends Node3D
 ## Local, short-lived visuals. The host replicates world positions and times only.
+const Grimoire=preload("res://game/grimoire.gd")
 const COLORS={
+	"shard":"badbed","fracture":"9bbfff","thorns":"94d07a","meteor":"ff7325","implode":"b283e8","spores":"bdde64","sentry":"ffb657",
 	"venom":"97cd52",
 	"seal":"ed3d24","fire":"ff772c","frost":"9edcfa","ice":"88bbd0","thunder":"d5b6ff","shock":"caa0fd",
 	"drain":"df3654","shadow":"9879cd","heal":"ccdf8b","bolt":"78e7cf","staff":"c9a9df",
@@ -23,7 +25,7 @@ func mat(kind,lit=false):
 	if key in cache: return cache[key]
 	var m=StandardMaterial3D.new()
 	cache[key]=m
-	m.albedo_color=Color(COLORS.get(kind,"d6d09f"))
+	m.albedo_color=Color(COLORS.get(kind,Grimoire.COLORS.get(kind,"d6d09f")))
 	if not lit: m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	return m
 
@@ -31,7 +33,7 @@ func light(at,kind,power):
 	var l=OmniLight3D.new()
 	add_child(l)
 	l.position=at
-	l.light_color=Color(COLORS.get(kind,"ffb563"))
+	l.light_color=Color(COLORS.get(kind,Grimoire.COLORS.get(kind,"ffb563")))
 	l.light_energy=power
 	l.omni_range=4.5
 	return l
@@ -106,6 +108,9 @@ func ribbon(points,width,tint,life,delay=0.0):
 		var here=points[i]
 		var delta=points[mini(i+1,points.size()-1)]-points[maxi(i-1,0)]
 		var side=delta.cross(cam.global_position-here).normalized()*width
+		# Narrow a strand as it crosses the camera near plane. This
+		# prevents the first centimetres of a trail occluding the reticle.
+		side*=minf(1.0,cam.global_position.distance_to(here)*.51)
 		side*=lerpf(1.0,.16,float(i)/points.size())
 		tris.surface_add_vertex(here-side)
 		tris.surface_add_vertex(here+side)
@@ -193,7 +198,7 @@ func stream(a,b,kind,offset,width=1.0):
 		var theta=offset+f*TAU*(1.7 if kind=="drain" else 2.8)
 		var radius=sin(PI*f)*(.25 if kind=="drain" else .128)
 		points.append(a.lerp(b,f)+(side*cos(theta)+up*sin(theta))*radius)
-	var c=Color(COLORS.get(kind,"d6d09f"))
+	var c=Color(COLORS.get(kind,Grimoire.COLORS.get(kind,"d6d09f")))
 	ribbon(points,.023*width,c,.49 if kind=="drain" else .24)
 	ribbon(points,.065*width,Color(c,.25),.36)
 
@@ -430,6 +435,9 @@ func update(list,t):
 		if not node.visible: continue
 		node.position=f.pos+Vector3.UP*.038
 		node.scale=Vector3.ONE*clampf(f.life*2,.001,1)
+		if f.kind in Grimoire.PERSIST:
+			vigil_tick(node,f,t)
+			continue
 		if f.kind in ["ice","icewall"]: continue
 		node.get_node("Glow").light_energy=(1.84+.18*sin(t*16.74)+.13*sin(t*26.7))*node.scale.x
 		if f.kind=="shock" and t>=node.get_meta("arc_time",0.0):
@@ -437,3 +445,6 @@ func update(list,t):
 			var start=node.position+Vector3.UP*.08
 			var end=start+noise_vec().slide(Vector3.UP).normalized()*f.radius*.86
 			bolt(start,end,1)
+
+func vigil_tick(_node,_f,_t):
+	pass

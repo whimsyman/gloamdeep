@@ -3,6 +3,7 @@ config_version=5
 
 [application]
 config/name="Gloamdeep"
+config/version="2.3.0"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 run/main_scene="res://main.tscn"
 config/icon="res://icon.svg"
@@ -26,3 +27,5 @@ renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.014, 0.019, 0.039, 1)
 textures/default_filters/use_nearest_mipmap_filter=false
 lights_and_shadows/positional_shadow/atlas_size=2048
+
+textures/vram_compression/import_etc2_astc=true

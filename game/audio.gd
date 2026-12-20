@@ -14,6 +14,9 @@ const AMBIENT_EVENTS := {
 	"village":["door","bell"]
 }
 const EFFECTS := [
+	"sidestep","page","tower0","tower1","tower2","tuned","impact",
+	"briar","peal","moths","glass","lance","hook","gale","well",
+	"watch","starfall","clock","blight","tithe","brand","thread","eclipse",
 	"click","harrow","swim","dive","draw","arc","carapace","collapse",
 	"hover","select","step","step1","step2","step3","jump","land","splash","drink",
 	"level","loot","bell","wood","stone","metal","blood","bone","door","secret","chest",

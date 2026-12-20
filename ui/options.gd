@@ -75,7 +75,8 @@ func settings():
 		if tab==3:
 			line(161,458,935)
 			var controller=p.pad
-			text("Field controls",161,464,420,32,23,GOLD,HEAD)
+			text("Field controls",161,464,213,32,23,GOLD,HEAD)
+			text(controller.label("Dodge")+"    Dodge",354,464,320,32,20,TEAL)
 			for i in 3:
 				var row=[["Move","Sprint","Jump","Sneak"],["Look","Use","Offhand","Coat"],["Attack","Block","Cast","Cast left"]][i]
 				var parts=PackedStringArray()
@@ -86,9 +87,10 @@ func settings():
 				text("    ".join(parts),161,496+i*30,523,30,19,IVORY)
 			text(controller.label("Previous")+"  /  "+controller.label("Next")+"    Change weapon",702,464,435,32,19,IVORY)
 			text(controller.label("Quick heal")+"  /  "+controller.label("Quick mana")+"    Health / mana",702,496,435,30,19,IVORY)
-			text("Tap View    Open pack",702,526,435,30,19,IVORY)
-			text("Hold View    Show shortcuts",702,556,435,30,19,IVORY)
+			text("Tap "+controller.cap("select")+"    Open pack",702,526,435,30,19,IVORY)
+			text("Hold "+controller.cap("select")+"    Show shortcuts",702,556,435,30,19,IVORY)
 		if tab==7:
+			tag(btn("Handheld & prompts",458,67,269,41,app.show_page.bind("handheld"),false,21),"handheld")
 			btn("Customize buttons",865,67,273,41,app.show_page.bind("pad_bindings"),false,21)
 			var summary="    ".join([p.pad.label("Attack")+"  Attack",p.pad.label("Block")+"  Guard",p.pad.label("Cast")+"  Cast",p.pad.label("Cast left")+"  Cast left"])
 			text(summary,355,619,593,43,19,GOLD,BODY,1)
@@ -99,7 +101,7 @@ func settings():
 func pad_bindings():
 	frame(93,38,1094,644)
 	text("Controller bindings",136,53,870,64,46,IVORY,HEAD)
-	text("Gameplay only    /    Menu and View are reserved",522,66,611,44,18,PALE,BODY,2)
+	text("Gameplay only    /    "+p.pad.cap("start")+" and "+p.pad.cap("select")+" are reserved",522,66,611,44,18,PALE,BODY,2)
 	line(136,127,1007)
 	var pad=p.pad
 	var actions=["Attack","Block","Cast","Cast left","Previous","Next","Coat","Use","Jump","Sneak","Sprint","Offhand","Quick heal","Quick mana"]
@@ -120,10 +122,10 @@ func pad_bindings():
 	if pad.learning=="":
 		text("Choose an action, then press a button or trigger. Assigned buttons swap places.",155,543,975,40,21,PALE,BODY,1)
 	else:
-		text("Assigning "+labels.get(pad.learning,pad.learning)+"    /    Press Menu or Esc to cancel",141,543,995,40,21,GOLD,BODY,1)
+		text("Assigning "+labels.get(pad.learning,pad.learning)+"    /    Press "+pad.cap("start")+" or Esc to cancel",141,543,995,40,21,GOLD,BODY,1)
 	btn("Reset bindings",137,612,218,45,reset_bindings)
 	btn("Cancel" if pad.learning!="" else "Done",930,612,210,45,app.back,true,20)
-	text("View    Pack and shortcuts       •       Menu    Pause",360,612,565,45,19,GOLD,BODY,1)
+	text(pad.cap("select")+"    Pack and shortcuts       •       "+pad.cap("start")+"    Pause",360,612,565,45,19,GOLD,BODY,1)
 
 func reset_bindings():
 	p.custom.clear()
@@ -151,7 +153,9 @@ func adjust(n,k,l,suffix):
 
 func reset_options():
 	if tab==4: p.keys=p.BINDINGS.duplicate()
-	if tab==7: p.custom.clear()
+	if tab==7:
+		p.custom.clear()
+		for setting in ["trigger","family","paddles","gyro_mouse","east_ok","wheel"]: p.o[setting]=p.DEFAULTS[setting]
 	for row in ROWS[tab]: p.o[row[1]]=p.DEFAULTS[row[1]]
 	p.apply(tab==0)
 	app.audio.volume()
@@ -166,3 +170,69 @@ func refresh_later():
 	if not dirty:
 		dirty=true
 		app.refresh.call_deferred()
+
+func toggle_meter():
+	var enable=not p.pad.measuring
+	p.pad.change_page()
+	p.pad.measuring=enable
+	app.refresh()
+
+func handheld():
+	frame(93,38,1094,644)
+	var pad=p.pad
+	var style=pad.family()
+	var family=pad.Family.NAMES
+	text("Handheld & prompts",135,55,640,63,44,IVORY,HEAD)
+	var device=pad.pad_info.name if pad.pad_info.name!="" else "No controller detected"
+	var status=text(device,724,64,416,41,20,TEAL,BODY,2)
+	status.clip_text=true
+	status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	line(136,127,1007)
+	text("BUTTON PROMPTS",137,141,489,32,18,GOLD,SERIF)
+	tag(btn("‹",136,182,62,43,change.bind("family",posmod(p.o.family-1,family.size())),false,28),"prev_family")
+	var title=family[p.o.family] if p.o.family else "Auto   /   "+family[style]
+	text(title,200,181,346,45,24,IVORY,BODY,1)
+	tag(btn("›",552,182,62,43,change.bind("family",(p.o.family+1)%family.size()),false,28),"next_family")
+	var toggles=[["east_ok","Use the east button to confirm"],["wheel","Spell wheel in field shortcuts"],["gyro_mouse","Keep prompts during mouse aim"],["paddles","Enable rear button shortcuts"],["toggle","Toggle sprint"]]
+	for i in toggles.size():
+		var row=toggles[i]
+		var y=241+i*49
+		var key=row[0]
+		if i%2==0: box(136,y,478,45,Color("251f19"))
+		text(row[1],148,y,360,45,20,PALE)
+		tag(btn("On" if p.o[key] else "Off",514,y+3,98,39,change.bind(key,not p.o[key]),p.o[key],19),key)
+	text("Trigger press",137,496,175,36,20,PALE)
+	var value=text(str(p.o.trigger)+"%",542,496,72,36,21,GOLD,BODY,2)
+	var slider=HSlider.new()
+	slider.min_value=15
+	slider.max_value=80
+	slider.value=p.o.trigger
+	place(slider,291,494,242,40)
+	slider.add_theme_stylebox_override("slider",skin(Color("473729"),BRASS,1))
+	slider.get_theme_stylebox("slider").content_margin_top=7
+	slider.add_theme_stylebox_override("grabber_area",skin(Color("c78a45")))
+	slider.value_changed.connect(adjust.bind("trigger",value,"%"))
+	slider.drag_ended.connect(func(_b): p.save())
+	tag(slider,"trigger")
+	text("The wheel uses the look stick to point, shoulders to change pages and triggers to equip a spell.",139,543,473,60,19,GOLD,BODY,0,true)
+	text("INPUT TEST",667,141,323,32,18,GOLD,SERIF)
+	var meter=preload("res://ui/input_meter.gd").new()
+	meter.pad=pad
+	place(meter,667,181,475,278)
+	var test=btn("End test   /   "+pad.cap("start") if pad.measuring else "Test controller",667,464,475,44,toggle_meter,pad.measuring,20)
+	tag(test,"meter")
+	if pad.measuring:
+		text("Move both sticks and squeeze the triggers. The inner rings show the deadzones. Press "+pad.cap("start")+" to finish.",669,515,471,83,19,TEAL,BODY,0,true)
+	else:
+		text("If Steam Input shows another controller name, choose your button prompts here. Rear buttons work when reported as independent paddles.",669,515,471,83,19,PALE,BODY,0,true)
+	line(136,607,1007)
+	tag(btn("Handheld preset",137,619,224,43,handheld_preset,false,20),"preset")
+	text("Fullscreen   /   75% render scale   /   60 fps cap",376,619,557,43,18,GOLD,BODY,1)
+	btn("Done",954,619,187,43,app.back,true,19,"",SERIF)
+
+func handheld_preset():
+	for item in [["window",1],["size",5],["limit",1],["scale",1],["aa",0],["toggle",true],["grain",false],["tips",true]]:
+		p.o[item[0]]=item[1]
+	p.apply(true)
+	p.save()
+	refresh_later()

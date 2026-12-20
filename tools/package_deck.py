@@ -41,7 +41,7 @@ def embedded_pack(elf):
     raise ValueError("Export the Linux preset with binary_format/embed_pck enabled")
 
 
-def check_pack(pack):
+def check_pack(pack, platform="Linux x86-64"):
     """Validate the unencrypted Godot pack and every member's stored checksum."""
     magic, fmt, major, minor, patch, flags, base, directory = unpack_from("<4s5IQQ", pack)
     require((magic, fmt, major, minor, patch, flags) == (b"GDPC", 4, 4, 7, 2, 2),
@@ -70,10 +70,13 @@ def check_pack(pack):
     require(padding in (0, 4) and not any(pack[cursor:-12]),
             "PCK directory length mismatch")
     required = {"main.tscn.remap", "main.gdc", "project.binary", "game/run.gdc",
+                "game/grimoire.gdc", "game/motion.gdc", "game/arcana.gdc", "game/treasures.gdc",
+                "game/vault_gear.gdc", "game/vigils_fx.gdc", "game/vigil.gdshader",
+                "world/belfry.gdc", "ui/input_meter.gdc", "ui/controller_family.gdc",
                 "ui/pad.gdc", "ui/focus.gdc", "ui/typewriter.gdc", "ui/pad_guide.gdc", "world/dungeon.gdc", "world/water.gdshader"}
     required.update("assets/" + name for name in NOTICES)
     require(required <= seen, f"Missing runtime files: {sorted(required - seen)}")
-    print(f"Verified Linux x86-64 executable and {count} embedded resources")
+    print(f"Verified {platform} executable and {count} embedded resources")
 
 
 def package(output):

@@ -29,6 +29,7 @@ func before_render():
 	if app.screen=="title" and _page!="title":
 		for screen in PAGES+["pause","vault","chest"]: _memory.erase(screen)
 		selection=0
+		book_page=0
 	if app.screen=="chest" and _page!="chest": _memory.erase("chest")
 	_page=app.screen
 	_context=_page
@@ -103,6 +104,7 @@ func _switch_device(enabled):
 		cancel_grab()
 		if not guide:
 			guide=GUIDE.new()
+			guide.pad=p.pad
 			add_child(guide)
 	else:
 		if pad_focus and pad_focus.has_focus(): pad_focus.release_focus()
@@ -325,7 +327,8 @@ func pad_action(action:String)->bool:
 			"rt": _press(sell_button)
 			"lt": _press(spend_button)
 	elif _page=="relics":
-		if action=="x" and app.run.h.spell_l>=0: app.run.action("spell_l",R.SPELLS.size())
+		if action=="y": turn_book(1)
+		elif action=="x" and app.run.h.spell_l>=0: app.run.action("spell_l",R.SPELLS.size())
 		elif _role(v)=="spell" and action in ["lt","rt"]: app.run.action("spell_l" if action=="lt" else "spell",_index(v))
 	elif _page=="outfit" and action=="y" and not R.two_handed(app.run.h): app.run.action("Offhand")
 	elif _page=="journal" and action in ["lt","rt"] and not app.run.h.notes.is_empty():
@@ -334,6 +337,7 @@ func pad_action(action:String)->bool:
 
 func _legend(v):
 	var role=_role(v)
+	if _page=="handheld" and p.pad.measuring: return [["START","End test"]]
 	if _page=="pad_bindings" and p.pad.learning!="": return [["START","Cancel assignment"]]
 	if wait_key!="": return [["B","Cancel key binding"]]
 	if moving>=0: return [["A","Place or swap"],["X","Place"],["B","Cancel move"]]
@@ -354,6 +358,7 @@ func _legend(v):
 		"outfit":
 			if not R.two_handed(app.run.h): hints.append(["Y","Toggle light"])
 		"relics":
+			if app.run.h.spells.size()>LEAF: hints.append(["Y","Page"])
 			if app.run.h.spell_l>=0: hints.append(["X","Clear left"])
 		"codex": hints.append(["LB / RB","Page"])
 		"lobby":

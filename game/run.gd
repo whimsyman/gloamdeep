@@ -11,9 +11,10 @@ var buffer_until=0.0
 var feet=0.0
 var creep=0.0
 var cast_shape="bolt"
+var cast_hand_side="R"
 var next_shot_l=0.0
 var mana_warning_at=0.0
-var slide_v=Vector3.ZERO
+var footwork=preload("res://game/motion.gd").new()
 
 func start(game,snapshot={}):
 	app=game
@@ -50,7 +51,7 @@ func build_floor(fresh):
 	add_child(world)
 	world.build(run_seed,depth)
 	app.audio.ambient(world.region)
-	effects=preload("res://game/effects.gd").new()
+	effects=preload("res://game/vigils_fx.gd").new()
 	effects.prefs=p
 	world.add_child(effects)
 	transition=false
@@ -59,7 +60,7 @@ func build_floor(fresh):
 	next_shot=t
 	next_shot_l=t
 	mana_warning_at=t
-	slide_v=Vector3.ZERO
+	footwork=preload("res://game/motion.gd").new()
 	primed=""
 	immersed=0.0
 	stroke=0.0
@@ -92,6 +93,10 @@ func build_floor(fresh):
 			a.draw=0.0
 			a.breath=18.0
 		pop()
+	elif host:
+		# Legacy saves can discover the extension without rebuilding old
+		# props. Guests receive the host's exact order and puzzle state.
+		Belfry.populate(self)
 	if feature_states.size()!=world.features.size():
 		var previous=feature_states
 		feature_states=[]
@@ -167,6 +172,9 @@ func add_prop(o):
 		v=app.loot.model(Catalog.item(o.item))
 		v.scale*=.39
 		if Catalog.item(o.item).kind=="weapon": v.rotation.z=-.79
+	elif o.kind=="chime":
+		var front=world.belfry.get("center",o.pos+Vector3.BACK)-o.pos
+		v=Belfry.bell(app.loot,o.voice,front)
 	elif o.kind=="pedlar": v=app.models.hero("ratkin","rogue")
 	elif o.kind=="herbalist": v=app.models.hero("ashen","alchemist")
 	elif o.kind=="smith": v=app.models.hero("dwarf","barbarian")
@@ -176,7 +184,7 @@ func add_prop(o):
 	world.add_child(v)
 	v.position=o.pos
 	if o.kind=="echo":
-		var bell=app.loot.model(Catalog.item(52+60*((depth-1)/4)))
+		var bell=app.loot.model(Catalog.item(53+60*((depth-1)/4)))
 		v.add_child(bell)
 		bell.name="MemoryBell"
 		bell.position.y=2.07
@@ -243,6 +251,7 @@ func look(rel):
 	turn(Vector2(rel.x,-rel.y if p.o.invert else rel.y)*factor)
 
 func cancel_gesture():
+	footwork.stop()
 	primed=""
 	sprint_on=false
 	drawing=false
@@ -250,6 +259,7 @@ func cancel_gesture():
 	if h: h.draw=0.0
 
 func turn(delta):
+	footwork.look(delta)
 	body.rotation.y-=delta.x
 	look_y=clampf(look_y-delta.y,-1.45,1.45)
 	h.yaw=body.rotation.y
@@ -259,10 +269,8 @@ func press(cmd):
 	match cmd:
 		"Loadout": app.show_page("relics")
 		"Sprint": sprint_on=not sprint_on
-		"Jump":
-			if not h.swimming and body.is_on_floor() and h.st>=5:
-				body.velocity.y=5.25
-				app.audio.play("jump",.65)
+		"Jump": footwork.request_jump(self)
+		"Dodge": footwork.evade(self)
 		"Attack","Cast": attempt(cmd)
 		"Cast left": attempt_left()
 		"Pack","Hero","Skills","Journal","Map": app.show_page(cmd.to_lower())
@@ -270,7 +278,11 @@ func press(cmd):
 
 func has_mana(spell):
 	var missing=R.cost(h,spell)-h.mp
-	if missing<=0: return true
+	if missing<=0:
+		var err=spell_error(h,spell)
+		if err=="": return true
+		app.hud.tell(err)
+		return false
 	# A channel can check both hands at physics rate, even with an empty pool.
 	if t>=mana_warning_at:
 		app.hud.tell("Need %d more mana"%ceili(missing))
@@ -278,24 +290,22 @@ func has_mana(spell):
 	return false
 
 func attempt_left():
-	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
+	if h.hp<=0 or h.guard or h.stagger>0 or footwork.dodge_left>0 or app.held("Block"): return
 	var s=h.get("spell_l",-1)
 	if s<0 or s not in h.spells:
 		app.hud.tell("Nothing in your left hand   •   [%s] to choose"%p.hint("Next left spell"))
 		return
 	if t+.001<next_shot_l or (host and h.cd_l>.018): return
 	if not has_mana(s): return
-	if s==5 and find_target(h,18,.965)<0:
-		app.hud.tell("Aim at a foe")
-		return
 	drawing=false
 	cast_shape=R.shape(s)
+	cast_hand_side="L"
 	pulse=1.0
 	next_shot_l=t+R.cast_gap(h,s)
 	action("Cast left")
 
 func attempt(cmd,buffer=true):
-	if h.hp<=0 or h.guard or h.stagger>0 or app.held("Block"): return
+	if h.hp<=0 or h.guard or h.stagger>0 or footwork.dodge_left>0 or app.held("Block"): return
 	if cmd=="Attack" and h.wpn==5:
 		if not drawing and t>=next_shot-.17:
 			drawing=true
@@ -310,11 +320,9 @@ func attempt(cmd,buffer=true):
 	primed=""
 	if cmd=="Cast":
 		if not has_mana(h.spell): return
-		if h.spell==5 and find_target(h,18,.965)<0:
-			app.hud.tell("Aim at a foe")
-			return
 		drawing=false
 		cast_shape=R.shape(h.spell)
+		cast_hand_side="R"
 		pulse=1.0
 	else: swing=1.0
 	next_shot=t+(R.cast_gap(h,h.spell) if cmd=="Cast" else R.speed(h))
@@ -341,17 +349,16 @@ func move(dt):
 	var surface=world.floor_y(body.position)+water
 	var underwater=surface-body.position.y
 	h.swimming=water>1.25 and underwater>1.25
-	h.sneak=active and not h.swimming and app.held("Sneak")
+	footwork.before_move(self,dt,active)
+	h.sneak=active and footwork.dodge_left<=0 and not h.swimming and app.held("Sneak")
 	h.guard=false
 	h.sprint=false
 	if active:
 		if h.st<1.5: sprint_lock=true
 		if h.st>15: sprint_lock=false
-		h.guard=app.held("Block") and not h.swimming and h.st>=2 and h.stagger<=0 and swing<.52 and pulse<.52
-		var axes=Vector2(int(p.down("Right"))-int(p.down("Left")),int(p.down("Back"))-int(p.down("Forward")))
-		axes=(axes+p.pad.move+p.touch.stick).limit_length(1.0)
-		dir=Vector3(axes.x,0,axes.y)
-		h.sprint=not sprint_lock and not h.guard and not h.sneak and dir.length()>0 and (sprint_on if p.o.toggle else p.down("Sprint"))
+		h.guard=app.held("Block") and footwork.dodge_left<=0 and not h.swimming and h.st>=2 and h.stagger<=0 and swing<.52 and pulse<.52
+		dir=footwork.input_dir(p)
+		h.sprint=footwork.dodge_left<=0 and not sprint_lock and not h.guard and not h.sneak and dir.length()>0 and (sprint_on if p.o.toggle else p.down("Sprint"))
 		if primed!="" and t>buffer_until: primed=""
 		if primed!="" and t>=next_shot:
 			var pending=primed
@@ -366,20 +373,14 @@ func move(dt):
 	if h.haste>0: speed*=1.3
 	if h.sprint: speed*=1.52
 	if h.guard: speed*=.55
-	if h.sneak: speed*=.5+minf(.4,h.rank[7]*.03)
+	if h.sneak: speed*=(.5+minf(.4,h.rank[7]*.03))*(1.3 if R.perk(h,"silent") else 1.0)
 	if h.swimming:
-		speed=2.58
+		speed=2.58*(1.45 if R.perk(h,"swim") else 1.0)
 		h.sprint=false
-	elif water>0 and underwater>0: speed*=maxf(.48,1-water*.75)
+	elif water>0 and underwater>0 and not R.perk(h,"wade"): speed*=maxf(.48,1-water*.75)
 	if drawing: speed*=.68
 	if h.stagger>0: speed*=.61
-	var v=body.basis*dir*speed
-	if h.get("slick",false) and not h.swimming:
-		# Frost: momentum carries; steering and braking are slow.
-		slide_v=slide_v.move_toward(v,dt*(2.3 if v.length()>.1 else 1.1))
-		if h.stagger>0: slide_v*=1.0+dt*.2
-		v=slide_v
-	else: slide_v=v
+	var v=footwork.steer(body.basis*dir*speed,dt,body.is_on_floor(),h.swimming,h.get("slick",false) and not h.swimming,h.stagger)
 	body.velocity.x=v.x
 	body.velocity.z=v.z
 	for wall in hazards:
@@ -409,9 +410,13 @@ func move(dt):
 			app.audio.play("swim",.44)
 	else: body.velocity.y-=15.5*dt
 	var last=body.position
+	var landing_speed=-body.velocity.y
 	if body.velocity.y< -3.3: in_air=true
 	body.move_and_slide()
+	for i in body.get_slide_collision_count():
+		footwork.wall_stop(body.get_slide_collision(i).get_normal())
 	if in_air and body.is_on_floor():
+		footwork.land(landing_speed)
 		in_air=false
 		app.audio.play("splash" if water>.06 else "land",.75)
 		if water>.06: effects.burst("splash",body.position+Vector3.UP*water)
@@ -487,7 +492,9 @@ func _process(dt):
 	torch.light_color=Color("ffca86") if lamp else Color("95aacb")
 	if lamp and h.worn.has("light"): torch.light_color=torch.light_color.lerp(Color(Catalog.item(h.worn.light).color),.61)
 	hands.visible=h.hp>0
+	footwork.camera(self,dt,motion)
 	# paint.gdshader already decouples foreground projection from the world FOV.
+	hands.set_meta("cast_hand",cast_hand_side)
 	app.models.pose(hands,t,stride*motion,swing,block,pulse,cast_shape if pulse>0 else R.shape(h.spell),pull,stroke)
 	if block>0 and "shield" not in h.worn and not R.two_handed(h) and h.wpn!=5:
 		var rig=hands.get_meta("rig")
@@ -527,6 +534,12 @@ func _process(dt):
 			app.models.trap_height(v,rise)
 			continue
 		if not v.visible: continue
+		if o.kind=="chime":
+			var age=maxf(0,trap_clock-o.get("rung",-4))
+			var hit=exp(-age*2.62)
+			v.get_node("Bell").rotation.z=hit*sin(age*12)*.52
+			v.get_node("Voice").light_energy=2.45+sin(t*1.7+o.voice)*.13+hit*(1.2 if p.o.flash else .2)
+			continue
 		if o.kind=="echo":
 			var bell=v.get_node("MemoryBell")
 			bell.rotation.y=t*.65
@@ -566,7 +579,8 @@ func _process(dt):
 		var speed=clampf(v.position.distance_to(a.pos)*3,0.0,1.0)
 		v.position=v.position.lerp(peer_position(id,a.pos),minf(1,dt*24))
 		v.rotation.y=lerp_angle(v.rotation.y,a.yaw+PI,minf(1,dt*13))
-		v.rotation.x=-1.42 if a.hp<=0 else 0.0
+		v.rotation.x=-1.42 if a.hp<=0 else -.26*sin(PI*a.dodge/.24)
+		v.set_meta("spell", R.shape(a.spell_l if a.last_hand=="L" and a.spell_l>=0 else a.spell))
 		app.models.animate(v,t,speed,a.attack,a.hurt if p.o.flash else 0.0,float(a.guard),a.cast,a.draw,float(a.swimming))
 
 

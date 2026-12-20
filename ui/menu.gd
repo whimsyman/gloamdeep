@@ -33,6 +33,7 @@ func render():
 		"create": creator()
 		"settings": settings()
 		"pad_bindings": pad_bindings()
+		"handheld": handheld()
 		"online","lobby","connecting": party_page(page)
 		"pause","abandon","overwrite": pause_menu(page)
 		"codex","chapter","note","fallen","victory","error","warden": story(page)
@@ -62,7 +63,7 @@ func title():
 		title_buttons.append(tx)
 		on_inspect(b,highlight.bind(i))
 	highlight(0)
-	text("G L O A M D E E P     /     2 . 2 . 0",26,666,330,35,14,Color("baa68d"),BODY)
+	text("G L O A M D E E P     /     2 . 3 . 0",26,666,330,35,14,Color("baa68d"),BODY)
 	if app.best>0: text("DEEPEST FLOOR    %02d"%app.best,935,663,300,32,16,GOLD,SERIF,2)
 
 func highlight(i):

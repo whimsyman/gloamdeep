@@ -2,7 +2,8 @@ extends RefCounted
 ## Stable loot IDs in saves and multiplayer. Each chapter has one version
 ## of each shape. Every version can have its own property, power and tint.
 const PER_TIER := 60
-const COUNT := PER_TIER * 5
+const Treasures=preload("res://game/treasures.gd")
+const COUNT := Treasures.START+Treasures.COUNT
 const TRAITS := ["str", "dex", "con", "int", "per"]
 const PRICES := {
 	"weapon": 19, "armor": 16, "food": 4, "potion": 8, "tool": 10, "relic": 23,
@@ -20,12 +21,29 @@ static func roll(rng: RandomNumberGenerator, depth: int) -> int:
 		realm += 1
 	elif chance >= 79 + 4 * chamber:
 		realm -= 1
-	return PER_TIER * clampi(realm, 0, 4) + rng.randi_range(0, PER_TIER - 1)
+	var slot=rng.randi_range(0,PER_TIER-1)
+	# Keep the same two random draws per drop so all subsequent spawns
+	# stay aligned with the original floor generator.
+	if chance%7==3: return Treasures.stock(clampi(realm,0,4)+1,(slot+(chance/7)*5)%21)
+	return PER_TIER * clampi(realm, 0, 4) + slot
 
+
+static func weapon_group(id:int)->int:
+	if id<0 or id>=320: return -1
+	if id>=Treasures.START:
+		return ["sword","axe","dagger","staff","mace","bow"].find(Treasures.ARMS[id-Treasures.START][2])
+	var slot=id%PER_TIER
+	return slot/3 if slot<18 else -1
+
+static func weapon_shape(id:int)->String:
+	if id<0 or id>=320: return ""
+	if id>=Treasures.START: return Treasures.ARMS[id-Treasures.START][1]
+	return FAMILIES[id%PER_TIER][1] if id%PER_TIER<18 else ""
 
 static func item(id: int) -> Dictionary:
 	if id < 0 or id >= COUNT:
 		return {}
+	if id>=Treasures.START: return Treasures.item(id)
 	var family: Array = FAMILIES[id % PER_TIER]
 	var tier := 1 + floori(float(id) / PER_TIER)
 	var row: Array = family[tier + 2]

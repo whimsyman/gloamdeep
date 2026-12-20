@@ -90,6 +90,9 @@ func text_contains(value):
 # Walk the actual directional graph. A reachable first button alone can
 # disguise a disconnected row, especially on the asymmetrical hero screen.
 func reachable(what):
+	# Horizontal navigation also steps sliders and cycling controls.
+	# Keep this traversal independent of the next interaction test.
+	var originals=app.pref.o.duplicate()
 	var first=menu.pad_focus
 	var seen=[]
 	var queue=[first]
@@ -102,6 +105,7 @@ func reachable(what):
 			menu._step(dir)
 			if menu.pad_focus not in seen: queue.append(menu.pad_focus)
 	menu._focus(first)
+	for key in originals: app.pref.o[key]=originals[key]
 	var missing=[]
 	for v in menu._targets:
 		if v not in seen and menu._valid(v): missing.append(v.get_meta("pad_id"))
@@ -219,6 +223,10 @@ func settings():
 		button("next")
 		await process_frame
 	check(menu.tab==7,"Shoulders follow visual order to Controller settings")
+	reachable("All controller settings including handhelds")
+	app.show_page("handheld")
+	reachable("All controls on handheld page")
+	button("back")
 	button("right")
 	await process_frame
 	check(app.pref.o.scheme==1 and menu.pad_focus.text=="›","Cycling button updates the preset and preserves focus")
@@ -331,6 +339,14 @@ func magic():
 	check(a.spell_l==6 and a.spell==6 and not R.twin(a),"A assigns the right-hand slot without mislabelling utility magic")
 	sequence("next prev")
 	check(focus_id()=="right:6","Shoulder return restores a specific spell and hand")
+	button("y")
+	check(focus_id()=="right:14","Page advance preserves row and hand")
+	reachable("All controls on leaf two")
+	button("y")
+	check(focus_id()=="right:22","Third page preserves hand")
+	reachable("All controls on leaf three")
+	button("y")
+	check(focus_id()=="right:6","The final page wraps back to leaf one")
 	sequence("next next next next next")
 	check(app.screen=="shop","Journal traverses all tabs when a trader is nearby")
 	button("back")

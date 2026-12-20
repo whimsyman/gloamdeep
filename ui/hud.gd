@@ -1,4 +1,5 @@
 extends Control
+const Belfry=preload("res://world/belfry.gd")
 const G=preload("res://ui/glyphs.gd")
 const R=preload("res://game/rules.gd")
 const Catalog=preload("res://game/catalog.gd")
@@ -31,7 +32,7 @@ var stock: ImageTexture
 
 func _ready():
 	# A small reusable piece of mottled leather beneath the brass trim.
-	texture_filter=TEXTURE_FILTER_NEAREST
+	texture_filter=TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	texture_repeat=TEXTURE_REPEAT_ENABLED
 	var rng=RandomNumberGenerator.new()
 	rng.seed=541
@@ -108,6 +109,7 @@ func keycap(action,x,y,w=24):
 	key_glyph(k,x,y,w)
 
 func key_glyph(k,x,y,w):
+	if p.pad.active and p.pad.Family.draw_mark(self,Vector2(x+w*.5,y+10.5),k,7.4,true): return
 	draw_rect(Rect2(x,y,w,21),Color("241e18ed"))
 	draw_rect(Rect2(x,y,w,21),EDGE,false,1)
 	draw_line(Vector2(x+2,y+19),Vector2(x+w-2,y+19),OXIDE)
@@ -192,6 +194,9 @@ func gameplay(r):
 	if p.pad.view_down and p.pad.view_age>=.21: shortcuts(a)
 
 func shortcuts(a):
+	if p.pad.wheel_open():
+		spell_wheel(a)
+		return
 	frame(374,158,532,307,GOLD)
 	label("Field shortcuts",404,204,472,34,PALE,1,HEAD)
 	for side in [-1,1]:
@@ -204,7 +209,7 @@ func shortcuts(a):
 		var x=401+249*(i/4)
 		var y=225+43*(i%4)
 		if i%4>0: draw_line(Vector2(x,y-5),Vector2(x+225,y-5),OXIDE)
-		var k=p.pad.CAPS[p.pad.CHORD.find_key(commands[i])]
+		var k=p.pad.cap(p.pad.CHORD.find_key(commands[i]))
 		key_glyph(k,x+6,y+5,31)
 		label(captions[i],x+50,y+22,167,21)
 	draw_line(Vector2(640,226),Vector2(640,389),EDGE)
@@ -215,8 +220,99 @@ func shortcuts(a):
 		if spell>=0: sprite(R.SPELLS[spell],x,414,26)
 		fitted(R.SPELL_NAMES[spell] if spell>=0 else "Empty left hand",x+36,434,184,20,GOLD)
 
+func spell_wheel(a):
+	var pad=p.pad
+	var center=Vector2(485,318)
+	var pages=ceili(a.spells.size()/8.0)
+	var slot=pad.wheel_spell()
+	frame(278,113,724,420,GOLD)
+	draw_line(Vector2(686,135),Vector2(686,511),EDGE)
+	draw_circle(center,172,Color("0c0a09"),true,-1,true)
+	for radius in [167,172,119,115,93,90]:
+		draw_arc(center,radius,0,TAU,96,EDGE,1.25,true)
+	for j in 64:
+		var dir=Vector2.UP.rotated(TAU*j/64)
+		draw_line(center+dir*168,center+dir*(157 if j%4==0 else 164),GOLD if j%8==0 else EDGE,1,true)
+	for j in 8:
+		var i=pad.wheel_page*8+j
+		var spell=a.spells[i] if i<a.spells.size() else -1
+		var angle=TAU*j/8-PI*.5
+		var d=Vector2.RIGHT.rotated(angle)
+		var pos=center+d*138
+		var active=j==pad.wheel_slot and spell>=0
+		var tint=R.Book.colors(R.SPELLS[spell]) if spell>=0 else EDGE
+		var cut=d.rotated(PI/8)
+		draw_line(center+cut*99,center+cut*165,EDGE,1,true)
+		if active:
+			draw_arc(center,138,angle-.37,angle+.37,16,Color(tint,.18),51,true)
+			draw_arc(center,164,angle-.37,angle+.37,16,tint,3,true)
+			diamond(self,center+d*100,6,tint)
+		if spell<0:
+			diamond(self,pos,4,EDGE)
+			continue
+		sprite(R.SPELLS[spell],pos.x-19,pos.y-19,38)
+		var signum=("LR" if a.spell==a.spell_l else ("L" if a.spell_l==spell else "R"))
+		if spell in [a.spell,a.spell_l]:
+			var point=pos+Vector2(21,13)
+			draw_circle(point,12,INK,true,-1,true)
+			label(signum,point.x-14,point.y+6,28,16,TEAL if a.spell_l==spell else GOLD,1)
+	if slot>=0:
+		sprite(R.SPELLS[slot],center.x-21,center.y-51,42)
+		fitted(R.SPELL_NAMES[slot],center.x-84,center.y+18,168,22,PALE,1)
+		label("18 HP" if slot==20 else "%d MP"%R.cost(a,slot),center.x-72,center.y+44,144,19,RED if slot==20 else TEAL,1)
+	else:
+		label("Spells",center.x-70,center.y-4,140,30,PALE,1,HEAD)
+		label(("LS" if p.o.swap else "RS")+"   Point",center.x-72,center.y+26,144,20,GOLD,1)
+	label("%s     %d / %d     %s"%[pad.cap("prev"),pad.wheel_page+1,pages,pad.cap("next")],331,517,308,19,GOLD,1)
+	label("Field shortcuts",696,164,293,31,PALE,1,HEAD)
+	var names=["Cycle right","Cycle left","Map","Loadout","Hero","Skills","Journal","Signal"]
+	for j in 8:
+		var btn=["up","down","left","right","y","back","x","accept"][j]
+		var y=186+32*j
+		key_glyph(pad.cap(btn),731,y,34)
+		label(names[j],784,y+17,183,20)
+	draw_line(Vector2(708,447),Vector2(979,447),EDGE)
+	for j in 2:
+		var x=710+j*144
+		key_glyph(pad.cap("lt" if j==0 else "rt"),x,461,37)
+		label("Left" if j==0 else "Right",x+45,478,90,20,TEAL if j==0 else GOLD)
+		var item=a.spell_l if j==0 else a.spell
+		fitted(R.SPELL_NAMES[item] if item>=0 else "Empty",x,509,132,19,PALE)
+
+func _clue(r,world_pt,mark,ink):
+	if r.cam.is_position_behind(world_pt): return
+	var at=r.cam.unproject_position(world_pt)-position
+	if not Rect2(48,97,1184,461).has_point(at): return
+	var d=floori(r.flat(r.h.pos,world_pt))
+	if d<2 and at.distance_to(Vector2(640,360))<70: return
+	diamond(self,at,13,INK)
+	diamond(self,at,11,ink)
+	diamond(self,at,9,Color("201819"))
+	draw_string(FONT,at+Vector2(-11,5),mark,1,22,16,ink)
+	label("%d m"%d,at.x-31,at.y+29,62,16,ink,1)
+
 func overhead(r,a):
+	if a.sight>0:
+		for o in r.objects:
+			if o.used or o.kind not in ["trap","chest","cache","drop"] or r.flat(a.pos,o.pos)>16: continue
+			_clue(r,o.pos+Vector3.UP*.67,"!" if o.kind=="trap" else "+",Color("ff9674") if o.kind=="trap" else GOLD)
+		for j in r.world.features.size():
+			var f=r.world.features[j]
+			if r.feature_states[j]>0 and f.kind in ["stone","wall","book","chain","sconce","skull"] and r.flat(a.pos,f.pos)<16:
+				_clue(r,f.base+Vector3.UP*1.37,"?",TEAL)
+	for m in r.mobs:
+		if m.hp<=0 or m.get("brand",0)<=0 or r.flat(a.pos,m.pos)>18: continue
+		var pos=m.pos+Vector3.UP*1.95
+		if not r.cam.is_position_behind(pos) and r.world.clear(a.pos,m.pos):
+			var at=r.cam.unproject_position(pos)-position
+			sprite("brand",at.x-14,at.y-28,28)
 	for o in r.objects:
+		if o.kind=="chime":
+			var high=o.pos+Vector3.UP*2.38
+			if high.distance_squared_to(a.pos)<121 and not r.cam.is_position_behind(high) and r.world.clear(a.pos,high):
+				var spot=r.cam.unproject_position(high)-position
+				label(Belfry.WORDS[o.voice],spot.x-65,spot.y,130,22,Color(Belfry.HUES[o.voice]),1)
+			continue
 		if o.used or not o.kind in ROLES or (not r.town and o.kind not in R.VILLAGERS): continue
 		var pos=o.pos+Vector3.UP*2.16
 		if r.cam.is_position_behind(pos) or pos.distance_to(a.pos)>11 or not r.world.clear(a.pos,pos): continue
@@ -278,6 +374,27 @@ func location(r):
 	label("Rest and resupply" if r.town else ("Defeat the warden" if r.ward else "Find the descent"),110,76,170,18,GOLD)
 	if p.o.fps: label(str(Engine.get_frames_per_second())+" fps",24,119,140,18)
 
+func choir_guide(r):
+	var b=r.world.belfry
+	var chest=Belfry.chest(r)
+	if chest.is_empty(): return
+	frame(426,18,428,86,EDGE)
+	label(b.title,435,53,410,30,PALE,1,HEAD)
+	if chest.score>=b.order.size():
+		label("Vault unlocked",435,86,410,21,TEAL,1)
+		return
+	var stride=80
+	for j in b.order.size():
+		var voice=b.order[j]
+		var x=640+(j-(b.order.size()-1)*.5)*stride
+		var col=Color(Belfry.HUES[voice])
+		if j<chest.score: col=col.darkened(.5)
+		if j==chest.score:
+			draw_line(Vector2(x-26,92),Vector2(x+26,92),GOLD,1.6)
+			diamond(self,Vector2(x,92),3,GOLD)
+		elif j<chest.score: diamond(self,Vector2(x,92),3,TEAL)
+		label(Belfry.WORDS[voice],x-40,85,80,21,col,1)
+
 func target_name(r,a):
 	var target=r.find_target(a,12,.943)
 	if target>=0:
@@ -295,6 +412,8 @@ func target_name(r,a):
 			diamond(self,pt,3,GOLD if m.wind<=0 else RED)
 		if m.wind>0: label("INCOMING",510,99,260,16,RED,1,ROMAN)
 		elif m.get("stun",0)>0: label("STUNNED",510,99,260,16,TEAL,1,ROMAN)
+	elif not r.town and not r.world.belfry.is_empty() and (r.world.cell(a.pos) in r.world.belfry.tiles or a.pos.distance_squared_to(r.world.belfry.gate)<12):
+		choir_guide(r)
 	elif title_time>0:
 		var alpha=minf(title_time,1.0)
 		var tint=Color(GOLD,alpha)
@@ -308,7 +427,18 @@ func target_name(r,a):
 func states(a):
 	var tags=[]
 	var c=TEAL
-	if a.stagger>0:
+	var row=0
+	for boon in [["glass",a.glass_time,"Aegis   %d"%a.glass],["gale",a.wind,"Tailwind"],["thread",a.sight,"Gold thread"]]:
+		if boon[1]<=0: continue
+		var y=218+31*row
+		frame(1072,y,186,29)
+		sprite(boon[0],1078,y+2,24)
+		fitted(boon[2],1109,y+21,101,18,R.Book.colors(boon[0]))
+		label("%ds"%ceili(boon[1]),1211,y+21,37,17,PALE,2)
+		row+=1
+	if a.dodge>0:
+		tags.append("Dodging")
+	elif a.stagger>0:
 		tags.append("Staggered")
 		c=RED
 	elif a.riposte>0:
@@ -319,6 +449,9 @@ func states(a):
 		c=GOLD
 	elif a.guard:
 		tags.append("Guarding")
+		if a.dodge_cd<=.015 and a.st>=R.evade_cost(a):
+			tags.append("[%s]  Dodge"%p.hint("Jump"))
+		elif a.dodge_cd>0: tags.append("Dodge   %.1fs"%a.dodge_cd)
 		if a.st<10: c=RED
 	if a.stealth>0: tags.append("Veiled   %ds"%ceili(a.stealth))
 	elif a.sneak: tags.append("Sneaking")
@@ -413,7 +546,7 @@ func actions(a):
 			sprite(R.SPELLS[s],1012,y-3,26)
 			var cost=R.cost(a,s)
 			fitted(R.SPELL_NAMES[s],1045,y+17,112 if not p.pad.active else 132,19)
-			fitted("%d MP"%cost,1161 if not p.pad.active else 1183,y+16,52 if not p.pad.active else 61,18,TEAL if a.mp>=cost else RED,2)
+			fitted("18 HP" if s==20 else "%d MP"%cost,1161 if not p.pad.active else 1183,y+16,52 if not p.pad.active else 61,18,(Color("ffa797") if a.hp>18 else RED) if s==20 else (TEAL if a.mp>=cost else RED),2)
 			var cd=a.cd if side==0 else a.cd_l
 			if cd>0: draw_rect(Rect2(1013,y+23,24*clampf(cd/R.cast_gap(a,s),0,1),2),GOLD)
 		elif p.pad.active:
@@ -497,8 +630,9 @@ func map_draw(c,rect:Rect2,full):
 				var f=to_exit.normalized()
 				pointer(c,crop.get_center()+f*66,f,GOLD)
 	for o in r.objects:
-		if o.used or not visible_tiles.has(w.cell(o.pos)): continue
-		if o.has("panel") and o.panel<r.feature_states.size() and r.feature_states[o.panel]>0: continue
+		var sensed=r.h.sight>0 and o.kind in ["chest","cache","trap","drop"] and r.flat(r.h.pos,o.pos)<16
+		if o.used or (not sensed and not visible_tiles.has(w.cell(o.pos))): continue
+		if not sensed and o.has("panel") and o.panel<r.feature_states.size() and r.feature_states[o.panel]>0: continue
 		var pt=origin+Vector2(o.pos.x,o.pos.z)/w.tile*scale_px
 		if not crop.grow(-7).has_point(pt): continue
 		if o.kind=="portal":
@@ -512,6 +646,7 @@ func map_draw(c,rect:Rect2,full):
 				var at=pt+Vector2(-50,-10)
 				c.draw_string_outline(FONT,at,ROLES[o.kind],1,100,17,4,INK)
 				c.draw_string(FONT,at,ROLES[o.kind],1,100,17,PALE)
+		elif o.kind=="chime": diamond(c,pt,4,Color(Belfry.HUES[o.voice]))
 		elif o.kind=="echo": diamond(c,pt,4,Color("e3c777"))
 		elif o.kind=="shrine": marker(c,pt,3.3,Color("dda8ff"))
 		elif o.kind=="lore": marker(c,pt,2.7,GOLD)

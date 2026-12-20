@@ -164,7 +164,7 @@ func casting(a,m):
 	a.spell=4
 	r.act(r.me,"spell_l",4)
 	ok(not R.twin(a) and R.cost(a)==12,"healing is exempt from twin surcharge")
-	r.act(r.me,"spell_l",8)
+	r.act(r.me,"spell_l",R.SPELLS.size())
 	r.act(r.me,"Cast left")
 	ok(a.spell_l==-1 and a.mp==13,"empty hand cannot cast")
 	var pos=a.pos+Vector3.FORWARD*2.4

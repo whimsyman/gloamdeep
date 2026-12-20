@@ -43,10 +43,11 @@ const SCHOOLS = [0,1,0,2,2,3]
 const SKILLS = ["Blades","Axes","Blunt","Archery","Blocking","Fortitude","Athletics","Stealth","Sorcery","Restoration","Illusion","Alchemy"]
 const TRAITS = ["Sword and dagger damage","Axe damage","Mace and staff damage","Bow damage","Guard strength","Maximum health","Stamina recovery","Sneak speed","Offensive magic","Healing spells","Shadow duration","Potion strength"]
 const MASTERY = ["+10% critical","Opening blow +30%","Longer staggers","Long shots +25%","Lower guard cost","+12 health","Cheaper sprint","Ambush refills stamina","+12% spell damage","+10 healing","+4s shadow veil","18% to save a dose"]
-const SPELLS = ["bolt","fire","frost","thunder","heal","drain","shadow","water"]
-const SPELL_NAMES = ["Force bolt","Cinder burst","Frost shard","Chain lightning","Healing light","Life drain","Shadow veil","Tidal hose"]
-const COST = [6,12,9,15,12,10,14,2]
-const INFO = ["Instant arcane strike","Ignite ground or a cluster of enemies","Freeze the floor to trip pursuing foes","Stun up to 3 targets","Recover missing health","Steal a foe’s vitality","Hide from foes until you strike","Soak foes. Frost freezes them, lightning chains, fire makes steam"]
+const Book=preload("res://game/grimoire.gd")
+const SPELLS=Book.KEYS
+const SPELL_NAMES=Book.NAMES
+const COST=Book.COST
+const INFO=Book.INFO
 const ITEMS = ["potion","mana","bread","map"]
 const TOWN = {
 	"smith":["Harl of Karn","My people cast the king’s clock. I still have the dies. Let me put the metal to better use.","Reforge held weapon   /   18 gold"],
@@ -147,10 +148,15 @@ static func upgrade(a):
 	var before_dual=not a.has("spell_l")
 	var defaults={"quick":[-1,-1,-1,-1,-1,-1],"cells":[],"swimming":false,"draw":0.0,"breath":18.0,"mana_wait":0.0,"memories":[],"face":0,"palette":0,"light":true,"parry":0.0,"riposte":0.0,"stagger":0.0,"brace":false,"shop":-1,"noise":0.0,"wet":false,"chest":-1,"pitch":0.0,"sprint":false,"coat":"","coat_n":0,"coat_t":0.0,"spell_l":-1}
 	a.merge(defaults)
-	a.merge({"cd_l":0.0,"last_hand":"","hose_t":0.0,"slip_t":0.0,"slick":false})
+	a.merge({"dodge":0.0,"dodge_cd":0.0,"cd_l":0.0,"last_hand":"","hose_t":0.0,"slip_t":0.0,"slick":false})
 	if before_dual and a.job in [3,7,9]:
 		if 7 not in a.spells: a.spells.append(7)
 		a.spell_l=7
+	if not a.has("rites"):
+		var signature=Book.SIGNATURE[a.job]
+		if signature not in a.spells: a.spells.append(signature)
+		a.rites=1
+	a.merge({"glass":0,"glass_time":0.0,"wind":0.0,"sight":0.0})
 	if a.spell_l not in a.spells: a.spell_l=-1
 	if a.spell not in a.spells: a.spell=a.spells[0]
 	if a.coat not in ["fire","venom","frost"] or a.coat_n<=0 or a.coat_t<=0:
@@ -212,14 +218,14 @@ static func hands_needed(item):
 	return 2 if item.kind=="weapon" and (item.base=="bow" or item.shape in ["greatsword","greataxe"]) else 1
 
 static func two_handed(a):
-	return a.worn.get("weapon",-1)%Catalog.PER_TIER in [2,5,15,16,17]
+	return Catalog.weapon_shape(a.worn.get("weapon",-1)) in ["greatsword","greataxe","bow","longbow","crossbow"]
 
 static func weapon_in_pack(a,family):
 	var saved=a.quick[family] if "quick" in a else -1
-	if saved>=0 and saved%Catalog.PER_TIER/3==family and saved in a.items: return saved
+	if saved>=0 and Catalog.weapon_group(saved)==family and saved in a.items: return saved
 	var best=-1
 	for key in a.items:
-		if key%Catalog.PER_TIER/3==family and family<6:
+		if Catalog.weapon_group(key)==family and family<6:
 			if best<0 or Catalog.item(key).power>Catalog.item(best).power: best=key
 	return best
 
@@ -247,23 +253,37 @@ static func appearance(a):
 	return {"palette":a.palette,"face":a.face,"worn":outfit,"guard":shielding(a),"two_handed":two_handed(a),"unarmed":"weapon" not in a.worn,
 		"offhand":offhand,"spell":shape(a.spell),"race":RACES[a.race]}
 
-static func hp(h): return 48 + 6*h.stats[2] + 5*(h.level-1) + h.rank[5]*2 + mini(h.loop,5)*4 + (12 if h.rank[5]>=5 else 0)
-static func mp(h): return 16 + h.stats[3]*5 + h.level*2
-static func stamina(h): return 60 + h.stats[2]*5 + h.level*2
+static func perk(h,key): return Catalog.Treasures.has(h,key)
+static func evade_cost(h): return (17 if h.rank[6]>=5 else 22)-(6 if perk(h,"sand") else 0)
+static func jump_cost(h): return 0 if perk(h,"flight") else 5
+static func evade_wait(h): return (1.05-minf(.22,h.stats[1]*.012))*(.56 if h.get("wind",0)>0 else 1.0)*(.8 if perk(h,"reset") else 1.0)
+static func hp(h): return 48 + 6*h.stats[2] + 5*(h.level-1) + h.rank[5]*2 + mini(h.loop,5)*4 + (12 if h.rank[5]>=5 else 0) + (18 if perk(h,"heart") else 0)
+static func mp(h): return 16 + h.stats[3]*5 + h.level*2 + (14 if perk(h,"reserve") else 0)
+static func stamina(h): return 60 + h.stats[2]*5 + h.level*2 + (16 if perk(h,"endure") else 0)
 static func need(h): return 36 + h.level*14
 static func skill_need(h,i): return (5+h.rank[i]*2)*[1,1,1,1,.8,2.5,3,1,.7,.5,.4,.45][i]
 static func twin(h,s=-1):
 	var k=h.spell if s<0 else s
-	return k not in [4,6] and k==h.spell and k==h.get("spell_l",-1)
+	return k not in Book.SUPPORT and k==h.spell and k==h.get("spell_l",-1)
 
 static func cast_gap(h,s=-1):
 	var k=h.spell if s<0 else s
+	if k in [9,11,15,16,17,18,20,23]: return .74 if twin(h,k) else 1.12
 	return .22 if k==7 else (.3 if twin(h,k) else .65)
 
 static func cost(h,s=-1):
 	var k=h.spell if s<0 else s
+	if k==20: return 0
 	var base=maxi(2,(COST[k] - (2 if h.job==3 else 0)) / (2 if h.job==4 and k==4 else 1))
+	if perk(h,"discount"): base=maxi(1,base-1)
 	return ceili(base*1.5) if twin(h,k) else base
+
+static func cast_error(h,s,visible):
+	if s in Book.TARGETED and not visible: return "Aim at a living foe"
+	if s==20:
+		if h.hp<=18: return "Blood tithe requires more than 18 health"
+		if h.mp>=mp(h): return "Mana already full"
+	return ""
 
 static func shape(i): return SPELLS[i]
 
@@ -277,8 +297,8 @@ static func atk(h):
 	if not h.worn.has("weapon"): return maxi(2,2+h.stats[0]/2)
 	return roundi((base + h.level*.8) * (1+.045*h.rank[SCHOOLS[w]]) * (1.35 if h.job==1 and h.hp<hp(h)*.5 else 1.0))
 static func speed(h):
-	var weight=1.39 if h.wpn!=5 and two_handed(h) else (.91 if h.worn.get("weapon",-1)%60==0 else 1.0)
-	return SPEED[h.wpn]*weight/(1+minf(.68,.028*h.stats[1])+(.22 if h.job==3 and h.wpn==3 else 0.0))
+	var weight=1.39 if h.wpn!=5 and two_handed(h) else (.91 if Catalog.weapon_shape(h.worn.get("weapon",-1))=="sword" else 1.0)
+	return SPEED[h.wpn]*weight*(.91 if perk(h,"fast") else 1.0)/(1+minf(.68,.028*h.stats[1])+(.22 if h.job==3 and h.wpn==3 else 0.0))
 static func fill(h):
 	h.hp = float(hp(h))
 	h.mp = float(mp(h))
@@ -293,7 +313,7 @@ static func learn(h,i,n):
 
 static func award(h,n):
 	var old = h.level
-	h.xp += roundi(n*(1.1 if h.race==0 else 1.0))
+	h.xp += roundi(n*(1.1 if h.race==0 else 1.0)*(1.1 if perk(h,"study") else 1.0))
 	while h.xp >= need(h):
 		h.xp -= need(h)
 		h.level += 1

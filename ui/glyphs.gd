@@ -1,10 +1,13 @@
 extends RefCounted
-## Transparent 16-pixel sprites. Set TEXTURE_FILTER_NEAREST on the UI root.
+## Model miniatures, inscribed spell signs and small HUD sprites.
+const Book=preload("res://game/grimoire.gd")
 static var _cache: Dictionary = {}
 
 
 const REUSE := {"boots":"boot", "cuirass":"armor", "tome":"book", "hourglass":"continue"}
 
+const OBJECT_IDS={"sword":0,"axe":3,"dagger":6,"staff":9,"mace":12,"bow":15,
+	"potion":46,"mana":47,"bread":29,"map":39,"torch":41,"shield":26,"boot":24,"armor":21}
 const SHEET=preload("res://assets/miniatures.png")
 
 static func loot(item:Dictionary) -> Texture2D:
@@ -22,7 +25,39 @@ static func loot(item:Dictionary) -> Texture2D:
 static func icon(kind: String) -> Texture2D:
 	if _cache.has(kind):
 		return _cache[kind]
+	if Book.STROKES.has(kind): return _engrave(kind)
+	if kind in OBJECT_IDS: return loot({"id":OBJECT_IDS[kind]})
 	return _draw_sprite(kind, kind, COLORS)
+
+static func _engrave(kind:String) -> Texture2D:
+	var img:=Image.create(64,64,false,Image.FORMAT_RGBA8)
+	var tint=Book.colors(kind)
+	var distances=PackedFloat32Array()
+	distances.resize(4096)
+	distances.fill(10)
+	for path in Book.STROKES[kind]:
+		for k in range(2,path.size(),2):
+			var a:=Vector2(4+4*path[k-2],4+4*path[k-1])
+			var b:=Vector2(4+4*path[k],4+4*path[k+1])
+			for y in range(maxi(0,minf(a.y,b.y)-6),mini(64,maxf(a.y,b.y)+7)):
+				for x in range(maxi(0,minf(a.x,b.x)-6),mini(64,maxf(a.x,b.x)+7)):
+					var p:=Vector2(x+.5,y+.5)
+					var idx=y*64+x
+					distances[idx]=minf(distances[idx],p.distance_to(Geometry2D.get_closest_point_to_segment(p,a,b)))
+	for j in 4096:
+		var d=distances[j]
+		if d>5: continue
+		var above=distances[maxi(0,j-65)]
+		var edge=clampf((above-d)*.53,-.68,.59)
+		var metal=tint.darkened(-edge) if edge<0 else tint.lerp(Color("fffbe2"),edge)
+		var ink:=Color("100e18")
+		var hue:Color=metal.lerp(ink,smoothstep(1.7,3.0,d))
+		hue.a=1.0-smoothstep(3.6,5,d)
+		img.set_pixel(j%64,j/64,hue)
+	img.generate_mipmaps()
+	var tex:=ImageTexture.create_from_image(img)
+	_cache[kind]=tex
+	return tex
 
 
 static func _draw_sprite(kind: String, key: String, palette: Dictionary) -> Texture2D:

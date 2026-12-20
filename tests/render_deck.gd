@@ -32,6 +32,13 @@ func check():
 	app.menu.tab=7
 	app.show_page("pad_bindings")
 	await shot("bindings")
+	app.pref.o.family=2
+	app.show_page("handheld")
+	app.menu.toggle_meter()
+	app.pref.pad.axes=[.52,-.58,-.4,.13]
+	app.pref.pad.trigger_values=[.33,.64]
+	await shot("meter")
+	app.pref.pad.forget()
 	app.mode="solo"
 	app.seed_value=11145
 	app.pref.o.stories=false
@@ -47,9 +54,17 @@ func check():
 	await shot("water")
 	run.pulse=0.0
 	run.h.spell_l=3
+	app.pref.pad.set_process(false)
 	app.pref.pad.view_down=true
 	app.pref.pad.view_age=.6
+	run.h.spells=range(24)
+	app.pref.pad.wheel_slot=5
+	app.pref.pad.wheel_page=2
 	await shot("shortcuts")
+	app.pref.o.family=4
+	app.pref.pad.wheel_slot=0
+	app.pref.pad.wheel_page=0
+	await shot("deck_wheel")
 	app.pref.pad.view_down=false
 	for page in ["pack","relics","hero","map","pause"]:
 		app.show_page(page)

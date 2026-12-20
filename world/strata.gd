@@ -73,6 +73,7 @@ func lay_out(level, positions: Array, depth: int, art_seed: int) -> void:
 	# gates, ramps, secret panels and the main path to the exit stay intact.
 	preload("res://world/pilgrimage.gd").new().carve(level,_reserved,art_seed)
 	preload("res://world/annexes.gd").new().expand(self,art_seed)
+	preload("res://world/belfry.gd").carve(level,_reserved,depth,art_seed)
 
 func _elevate(depth: int) -> void:
 	var bays := {}

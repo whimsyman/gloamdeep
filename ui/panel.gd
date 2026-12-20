@@ -103,7 +103,7 @@ func text(s,x,y,w,h=32,fs=22,col=IVORY,font=BODY,align=0,wrap=false,root=self):
 
 func icon(k,x,y,s=32,root=self):
 	var v=TextureRect.new()
-	v.texture_filter=TEXTURE_FILTER_NEAREST
+	v.texture_filter=TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if k in G.OBJECT_IDS else (TEXTURE_FILTER_LINEAR if k in G.Book.STROKES else TEXTURE_FILTER_NEAREST)
 	v.texture=G.icon(k)
 	v.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	v.mouse_filter=MOUSE_FILTER_IGNORE
@@ -269,7 +269,7 @@ func _draw():
 func thumbnail(item,x,y,size,parent):
 	var thumb=icon("star",x,y,size,parent)
 	thumb.texture=G.loot(item)
-	thumb.texture_filter=TEXTURE_FILTER_LINEAR
+	thumb.texture_filter=TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 func title_y():
 	return 270 if app.can_continue() else 287

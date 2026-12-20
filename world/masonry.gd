@@ -62,7 +62,7 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 	_mine = _name in ["Hollow Mines", "Clockwork Forge"]
 	_wet = _cave or _name == "Flooded Cistern"
 	_hell = _name == "Burning Deep"
-	if _wet: _water=Geometry.new()
+	if not level.liquids.is_empty(): _water=Geometry.new()
 	var palette: Array = PALETTE[_name]
 	_wall = Color(palette[0])
 	_floor = Color(palette[1])
@@ -95,6 +95,8 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 			_dress(g,c,p,h,id,nave and _name=="Crypts")
 		if c in level.diving_pool and p in level.dive_loot:
 			_lamp(p+Y*1.55,Color("3bcadc"),3.32,6.44,0.78)
+		if not level.belfry.is_empty() and (id==level.belfry.id or p==level.belfry.gate):
+			_choir(g,p,h)
 		if not level.wing.is_empty() and p==level.wing_end:
 			g.align(p)
 			g.face(p+Y*0.014,X*1.88,-Z*1.88,Color.WHITE,Tiles.GLYPH,Vector2.ONE,0.76)
@@ -121,6 +123,8 @@ func build(level, chamber: Dictionary, art_seed: int, _depth: int) -> void:
 					g.face(g.world(0,h-gap*.5,0),g.right*2,Y*gap,_wall*.83,Tiles.WALL,Vector2(1,gap/2),0,1,.58)
 				if high and not chamber.has(n) and not level._panels.has(n):
 					_arch(g, id, c, d)
+					if not level.belfry.is_empty() and p==level.belfry.gate and n in level.belfry.tiles:
+						_sanctuary_gate(g)
 					if p==level.wing_start and level.wing.has(n):
 						_sanctuary_gate(g)
 					if n in level.diving_pool:
@@ -570,3 +574,32 @@ func _process(delta: float) -> void:
 	for light in _active:
 		var phase := _time * 8.41 + light.position.x + light.position.z
 		light.light_energy = light.get_meta("power") * (1.0 + 0.06 * sin(phase) + 0.043 * sin(phase * 2.41))
+
+func _choir(g:Geometry,p:Vector3,h:float):
+	var b=_level.belfry
+	if p==b.gate:
+		_lamp(p+Y*2.54,Color("f3ba76"),2.25,5.64,.58)
+		g.align(p,-b.dir)
+		for i in 3:
+			g.block((i-1)*.36,2.56+.11*i,-.72,.15,.22+i*.09,.16,Color(preload("res://world/belfry.gd").HUES[i]),Tiles.PLAIN,.89)
+		return
+	var idx:int=b.bells.find(p)
+	if idx<0: return
+	var tint=Color(preload("res://world/belfry.gd").HUES[idx])
+	g.align(p,(b.center-p).normalized())
+	# Pipes at three different lengths give each wall a readable silhouette.
+	var length=4-idx
+	for j in 7:
+		var x=(j-3)*.229
+		var size=length-.347*absf(j-3)
+		g.block(x,h-size*.5-.21,-1.79,.194,size,.204,BRASS)
+		g.block(x,h-size-.23,-1.79,.216,.113,.233,IRON)
+		g.block(x,h-size-.34,-1.79,.13,.11,.165,tint,Tiles.PLAIN,.61)
+	for signum in [-1,1]:
+		g.block(signum*.76,h-.24,0,.34,.54,.59,OAK,Tiles.WOOD)
+		g.block(signum*.94,h-.6,0,.16,.23,.38,BRASS)
+	g.block(0,h-.43,0,2.0,.19,.38,OAK,Tiles.WOOD)
+	Relics.chain(g,0,0,h-.51,ceili((h-2.67+.09*idx)/.174))
+	g.face(p+Y*.023,X*1.83,-Z*1.83,tint,Tiles.GLYPH,Vector2.ONE,.41)
+	for i in idx+1:
+		g.block((i-idx*.5)*.24,.042,.73,.123,.044,.28,tint,Tiles.PLAIN,.85)

@@ -7,6 +7,7 @@ const GOLD=Color("f0c783")
 const WHITE=Color("fff0cc")
 const INK=Color("120e0a")
 const BUTTONS={"A":"a9cf9b","B":"ee9074","X":"8cbfe3","Y":"f5d276"}
+var pad
 var area=Rect2()
 var legend=[]
 var carried
@@ -41,11 +42,12 @@ func _draw():
 			draw_rect(area,Color("1a140ec4"))
 			draw_texture_rect(carried,Rect2(area.get_center()-Vector2(30,30),Vector2(60,60)),false)
 	if legend.is_empty(): return
+	var shown=pad.Family.legend(pad,legend) if pad else legend
 	var widths=[]
 	var span=0.0
-	for pair in legend:
+	for pair in shown:
 		var key=pair[0]
-		var cap=24.0 if key in BUTTONS else maxf(32,BODY.get_string_size(key,0,-1,17).x+14)
+		var cap=24.0 if key in BUTTONS or key in ["Cross","Circle","Triangle","Square"] else maxf(32,BODY.get_string_size(key,0,-1,17).x+14)
 		var row=cap+8+BODY.get_string_size(pair[1],0,-1,20).x
 		widths.append(Vector2(cap,row))
 		span+=row
@@ -55,12 +57,15 @@ func _draw():
 	draw_rect(Rect2(x-23,685,span+46,35),Color("100d09"))
 	draw_line(Vector2(x-23,685),Vector2(1303-x,685),Color("8f6945"))
 	for i in legend.size():
-		var key=legend[i][0]
+		var key=shown[i][0]
 		var cap=widths[i].x
-		if key in BUTTONS:
+		if pad and pad.Family.draw_mark(self,Vector2(x+12,703),key,8.0,true):
+			pass
+		elif key in BUTTONS:
 			draw_circle(Vector2(x+12,703),11,Color(BUTTONS[key]),true,-1,true)
 		else:
 			draw_rect(Rect2(x,693,cap,20),Color("d5bd9c"))
-		draw_string(BODY,Vector2(x,709),key,HORIZONTAL_ALIGNMENT_CENTER,cap,17,INK)
+		if key not in ["Cross","Circle","Triangle","Square"]:
+			draw_string(BODY,Vector2(x,709),key,HORIZONTAL_ALIGNMENT_CENTER,cap,17,INK)
 		draw_string(BODY,Vector2(x+cap+8,709),legend[i][1],HORIZONTAL_ALIGNMENT_LEFT,-1,20,WHITE)
 		x+=widths[i].y+gap

@@ -288,8 +288,102 @@ func begin():
 	expect(pad.label("Attack")=="RT" and pad.label("Pause")=="Menu","Damaged remaps recover a complete layout")
 	tap(JOY_BUTTON_B,3)
 	expect(app.screen=="settings" and app.menu.tab==7,"Back returns to controller settings")
+	await handhelds(r)
 	app.show_page("title")
 	app.queue_free()
 	await create_timer(.3).timeout
 	print("Controller checks: ",checks," total, ",failures," failed")
 	quit(1 if failures>0 else 0)
+
+func handhelds(r):
+	p.read_settings(ConfigFile.new())
+	var family=preload("res://ui/controller_family.gd")
+	for dat in [["DualSense Wireless Controller",{},false,2],["Wireless Controller",{"vendor_id":0x054c},false,2],
+		["Nintendo Switch Pro Controller",{},false,3],["Switch 2 Pro",{},false,3],
+		["XInput Gamepad",{},false,1],["Steam Deck Controller",{},false,4],["Xbox 360 Controller",{},true,4],
+		["",{"raw_name":"ASUS ROG Ally"},false,5],["Legion Go",{},false,5],["MSI Claw",{},false,5]]:
+		expect(family.identify(dat[0],dat[1],dat[2])==dat[3],"Controller identification "+str(dat[0]))
+	for style in range(1,6):
+		p.o.family=style
+		var shown=[]
+		for k in pad.PLAY:
+			var cap=pad.label(pad.PLAY[k])
+			if cap!="" and cap not in shown: shown.append(cap)
+		expect(shown.size()==pad.PLAY.size(),"Unambiguous physical positions on "+family.NAMES[style])
+	p.o.family=2
+	expect(pad.label("Jump")=="Cross" and pad.label("Block")=="L2" and pad.label("Loadout")=="Create + →","PlayStation prompts include chord prefix")
+	p.o.family=3
+	expect(pad.label("Jump")=="B" and pad.label("Use")=="Y" and pad.label("Attack")=="ZR","Nintendo uses the printed physical letters")
+	p.o.east_ok=true
+	app.show_page("handheld")
+	tap(JOY_BUTTON_B,3)
+	await process_frame
+	expect(p.o.family==2 and app.screen=="handheld","East confirm selects a menu control")
+	tap(JOY_BUTTON_A,3)
+	expect(app.screen=="settings","South backs out after menu swap")
+	p.o.east_ok=false
+	p.o.family=4
+	expect(pad.label("Dodge")=="L2 + A" and pad.label("Cast")=="R1","Deck shoulder and dodge hints")
+	app.show_page("handheld")
+	app.menu.toggle_meter()
+	axis(JOY_AXIS_LEFT_X,.83,3)
+	axis(JOY_AXIS_TRIGGER_RIGHT,.56,3)
+	tap(JOY_BUTTON_B,3)
+	expect(pad.measuring and app.screen=="handheld" and pad.raw(0).x>.8 and pad.trigger_values[1]>.55,"Input tester reads live sticks and triggers without navigating")
+	axis(JOY_AXIS_TRIGGER_RIGHT,0,3)
+	axis(JOY_AXIS_LEFT_X,0,3)
+	app.menu.toggle_meter()
+	expect(not pad.measuring,"Input tester stops cleanly")
+	app.show_page("play")
+	r.h.spells=range(24)
+	r.h.spell=0
+	r.h.spell_l=-1
+	r.h.hp=36
+	r.h.stagger=0
+	r.h.guard=false
+	r.next_shot=0
+	var start=r.h.yaw
+	button(JOY_BUTTON_BACK,true,3)
+	axis(JOY_AXIS_RIGHT_X,.83,3)
+	pad._process(.23)
+	expect(pad.wheel_open() and pad.wheel_spell()==2,"Quick spell wheel points east")
+	tap(JOY_BUTTON_RIGHT_SHOULDER,3)
+	expect(pad.wheel_page==1 and pad.wheel_spell()==10,"Shoulder changes the wheel page")
+	axis(JOY_AXIS_TRIGGER_LEFT,.75,3)
+	axis(JOY_AXIS_TRIGGER_LEFT,0,3)
+	expect(r.h.spell_l==10 and not pad.held.has("Block"),"Wheel binds the left hand without blocking")
+	tap(JOY_BUTTON_RIGHT_SHOULDER,3)
+	axis(JOY_AXIS_TRIGGER_RIGHT,.75,3)
+	axis(JOY_AXIS_TRIGGER_RIGHT,0,3)
+	expect(r.h.spell==18 and not pad.held.has("Attack"),"Wheel binds the right hand without attacking")
+	button(JOY_BUTTON_BACK,false,3)
+	pad._process(.016)
+	axis(JOY_AXIS_RIGHT_X,.87,3)
+	pad._process(.016)
+	expect(app.screen=="play" and is_equal_approx(start,r.h.yaw) and pad.aim.is_zero_approx(),"Wheel release waits for neutral before camera movement")
+	axis(JOY_AXIS_RIGHT_X,0,3)
+	axis(JOY_AXIS_RIGHT_X,.55,3)
+	pad._process(.016)
+	expect(not is_equal_approx(start,r.h.yaw),"Aiming resumes after recenter")
+	axis(JOY_AXIS_RIGHT_X,0,3)
+	p.o.trigger=52
+	axis(JOY_AXIS_TRIGGER_LEFT,.48,3)
+	expect(not pad.is_down("Block"),"Trigger threshold ignores shallow pulls")
+	axis(JOY_AXIS_TRIGGER_LEFT,.57,3)
+	axis(JOY_AXIS_TRIGGER_LEFT,.33,3)
+	expect(pad.is_down("Block"),"Trigger hysteresis retains a held guard")
+	axis(JOY_AXIS_LEFT_X,.86,12)
+	tap(JOY_BUTTON_A,12)
+	expect(pad.device==3 and pad.held.has("Block"),"A second device cannot interrupt a held gesture")
+	axis(JOY_AXIS_TRIGGER_LEFT,.2,3)
+	expect(not pad.is_down("Block"),"Deep trigger release ends guard")
+	p.o.gyro_mouse=true
+	pad.desktop(true)
+	expect(pad.active,"Gyro mouse keeps controller active with no held buttons")
+	p.o.gyro_mouse=false
+	p.o.paddles=true
+	tap(JOY_BUTTON_PADDLE2,3)
+	expect(r.h.spell==19,"Reported rear paddle can cycle a spell")
+	p.o.paddles=false
+	tap(JOY_BUTTON_PADDLE2,3)
+	expect(r.h.spell==19,"Paddle shortcuts can be disabled")

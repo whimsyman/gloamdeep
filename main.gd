@@ -65,7 +65,6 @@ func _ready():
 		layer.add_child(target)
 	get_viewport().size_changed.connect(layout)
 	layout()
-	hud.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
 	room.opened.connect(on_opened)
 	room.joined.connect(on_joined)
 	room.lost_peer.connect(on_lost)
@@ -171,6 +170,11 @@ func back():
 	match screen:
 		"play": show_page("pause")
 		"title": pass
+		"handheld":
+			if pref.pad.measuring:
+				pref.pad.change_page()
+				refresh()
+			else: show_page("settings")
 		"pad_bindings":
 			if pref.pad.learning!="": pref.pad.choose_button("")
 			else: show_page("settings")

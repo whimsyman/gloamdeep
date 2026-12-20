@@ -9,18 +9,26 @@ var _shade: String
 var _trim: String
 var _edge: String
 var _metal: String
+var _number: int
 
 func model(item: Dictionary) -> Node3D:
+	_number=item.get("id",-1)
 	var shape := String(item.shape)
 	_grade = clampi(int(item.tier), 1, 5)
 	_tone = String(item.color)
 	var id := "loot_%s_%s_%s" % [shape, _grade, _tone.trim_prefix("#")]
+	if _number>=300: id+="_"+str(_number)
 	if not _cache.has(id):
 		_tone = Color(_tone).lerp(Color("64483c"),0.25).to_html(false)
 		_shade = Color(_tone).darkened(0.48).to_html(false)
 		_trim = [BRASS, "9b744b", "8f8981", "c29457", "c6ac72", "e2c59a"][_grade]
 		_metal = [IRON, "877c71", "6f7d83", "788f8a", "837a8c", "b89561"][_grade]
 		_edge = Color(_metal).lightened(0.65).to_html(false)
+		if _number>=300:
+			_tone=Color(item.color).lerp(Color("5a4032"),.12).to_html(false)
+			_shade=Color(_tone).darkened(.59).to_html(false)
+			_metal=Color(_tone).lerp(Color("918b83"),.56).to_html(false)
+			_edge=Color(_metal).lightened(.68).to_html(false)
 		_start()
 		_part("body")
 		match shape:
@@ -35,6 +43,7 @@ func model(item: Dictionary) -> Node3D:
 			"map", "scroll", "lantern", "key", "tome", "whetstone": _loot_tool(shape)
 			"potion", "vial", "flask", "elixir", "bottle": _loot_potion(shape)
 			_: _loot_relic(shape)
+		if _number>=300 and shape not in ["bow","longbow","crossbow","tome"]: _vault_work(shape)
 		_bake(id)
 	var node := _spawn(id, shape)
 	node.set_meta("base",item.get("base",shape))
@@ -163,6 +172,14 @@ func _loot_blade(shape: String) -> void:
 			rows = [[0,w,1],[5,w,0.89],[6,w*0.87,0.78,0.16],[8,0.1,0.1,0.99]]
 		_:
 			rows = [[0,w,1],[length*0.62,w*0.91,0.94],[length-1,w*0.76,0.81],[length+1.97,0.09,0.08]]
+	# A blade's silhouette should reveal its maker, even without colour.
+	match _number:
+		300: rows=[[0,4.7,1.39],[3,4,1.3],[3.55,2.64,1.16],[16,2.46,1.06],[22,.06,.1]]
+		305: rows=[[0,2.24,1],[4.23,3,1,1.3],[7.25,4.67,.92,.5],[9.41,4.18,.9,-1.42],[12.6,.12,.09,-5.5]]
+		308: rows=[[0,6.4,1.53],[5,6.1,1.3],[8,4.53,1.44],[18,5.75,1.18],[23,5.4,1.0],[26,.09,.13,-2.6]]
+		312: rows=[[0,2.87,1],[7,2.4,.86,.94],[13,3.1,.89,2.8],[17,2.68,.89,5.75],[19,.09,.09,8.43]]
+		314: rows=[[0,2.4,.81],[2,2.73,.94],[4,1.57,.74],[13,.05,.1]]
+		316: rows=[[0,4.05,1.3],[5,3.8,1.26],[12,3.1,1.17],[15,4.6,1.01],[22,.06,.1]]
 	_loot_cast_sections(rows,_metal,0,true)
 	if shape in ["sword", "greatsword", "dagger"]:
 		_box(0,0.4*length,0.51,0.37,0.61*length,0.09,_shade)
@@ -245,6 +262,7 @@ func _loot_archery(shape: String) -> void:
 			_orb(9.14*s,5.34,0,1.69,1.69,1.64,_trim)
 			_orb(s*1.62,4.11,0,0.81,3.38,2.9,_trim)
 		_loot_seal(0,-3.37,1.46,1.06)
+		if _number>=300: _vault_work(shape)
 		_part("tackle",0,0,0,"body")
 		for s in [-1,1]:
 			_tube(Vector3(11.87*s,2.41,0),Vector3(0,0.48,1.87),0.14,0.15,LINEN)
@@ -259,6 +277,7 @@ func _loot_archery(shape: String) -> void:
 				_tube(pts[j],pts[j+1],0.93-j*0.12,0.835-j*0.12,WOOD if j<3 else _metal,0,8)
 			for i in _grade: _orb(i*0.16,s*(3.33+i*0.85),0,2.03-i*0.077,0.48,2.11-i*0.08,_trim)
 			_orb(6.47,h*s,0,1.18,1.17,1.11,_trim)
+		if _number>=300: _vault_work(shape)
 		_part("tackle",0,0,0,"body")
 		for s in [-1,1]:
 			_tube(Vector3(6.47,h*s,0),Vector3(6.47,1.11,1.09),0.09,0.1,LINEN,0,5)
@@ -451,6 +470,9 @@ func _loot_tool(shape: String) -> void:
 			_box(1.79,-7.61,0,4.47,1.29,1.49,_trim)
 			_loot_seal(0,1.62,1,1.31)
 		"tome":
+			if _number>=360:
+				_volume(RULES.Book.KEYS[8+_number-360])
+				return
 			_box(0,0,0,10,13,3.51,LINEN)
 			_box(-5.07,0,0,1.36,14,5.13,_shade)
 			for s in [-1,1]:
@@ -542,3 +564,171 @@ func _loot_relic(shape: String) -> void:
 			_loot_cast_sections([[-6,7.21,7.21],[-4.61,7.05,7.05],[0,0.81,0.81]],_tone,0.36)
 			_loot_cast_sections([[0,0.81,0.81],[4.61,7.05,7.05],[6,7.21,7.21]],ICE,0.16)
 			_loot_seal(0,6.27,4.51,1.07)
+
+# Worked brass and incised signs are built into the mesh, including the
+# equipped stock. The renderer never has to read the inventory atlas here.
+func _wire(points:Array,radius:float,color:String,shine=0.0):
+	for j in range(1,points.size()):
+		_tube(points[j-1],points[j],radius,radius*.88,color,shine,6)
+
+func _loop(at:Vector3,rx:float,ry:float,radius:float,color:String,tilt=0.0):
+	var line=[]
+	for i in 17:
+		var phi=i*TAU/16
+		line.append(at+Vector3(rx*cos(phi),ry*sin(phi),0).rotated(Vector3.RIGHT,tilt))
+	_wire(line,radius,color)
+
+func _inlay_rune(key:String,origin:Vector3,step:float,size:float,ink:String):
+	for path in RULES.Book.STROKES[key]:
+		var line=[]
+		for i in range(0,path.size(),2):
+			line.append(origin+Vector3(path[i]-7,7-path[i+1],0)*step)
+		_wire(line,size,ink,.51)
+
+func _volume(key:String):
+	# Uneven vellum signatures, fore-edge ties, blind stamped boards and
+	# a raised symbol which matches the sign learned from the book.
+	var leather=Color(_tone).darkened(.54).to_html(false)
+	var sewing=["b79461","9a7053","9c9986","b59f6d","bea47e"][_grade-1]
+	for i in 5:
+		_box(.07*i,0,-1.5+.75*i,10.4,13.6,.72,"cab793" if i%2==0 else "978368")
+	_box(-5.26,0,0,1.55,14.6,5.14,leather)
+	_box(2.66,-7.8,0,1.17,3.35,.23,_tone)
+	for side in [-1,1]:
+		_box(0,0,side*2.23,11.46,14.63,.9,leather)
+		_box(side*4.71,0,2.73,.21,13.34,.24,sewing)
+		_box(0,side*6.49,2.73,9.6,.19,.27,sewing)
+		for y in [-1,1]:
+			_box(side*4.93,y*6.38,2.81,1.65,1.77,.39,sewing)
+			_orb(side*4.93,y*6.38,3.05,.68,.64,.52,_tone,.26)
+			_box(-5.6,y*(5.94 if side==1 else 3.19),0,1.17,.72,5.37,sewing)
+	for y in [-1,1]:
+		_box(5.59,2.61*y,0,1.31,1.26,5.87,sewing)
+		_orb(0,5.81*y,2.86,.72,.71,.29,_tone,.41)
+	_loop(Vector3(0,0,2.79),4.29,4.72,.15,_shade)
+	_inlay_rune(key,Vector3(0,0,2.96),.48,.33,_tone)
+
+func _vault_work(shape:String):
+	match _number:
+		300,308,314,316:
+			var long_blade=_number==308
+			var scale=1.23 if long_blade else (.64 if _number==314 else 1.0)
+			for side in [-1,1]:
+				_wire([Vector3(1.36*side,.4,0),Vector3(3.48*side,-.94,0)*scale,
+					Vector3(5.46*side,1.42,0)*scale,Vector3(5.76*side,3.45,0)*scale],.47*scale,_trim)
+				var height={300:13.0,308:16.0,314:6.0,316:14.2}[_number]
+				_tube(Vector3(.41*side,.68,.61),Vector3(.13*side,height,.66),.16,.066,_tone,.46)
+			if _number==316:
+				for i in 5: _box(0,6.3+i*1.93,.72,1.54,.29,.18,_tone,.57,.43*(-1 if i%2 else 1))
+			elif long_blade:
+				for i in 4: _box(0,6.1+i*3.65,.74,1.37,1.4,.22,_tone,.4,PI*.25)
+			else: _loop(Vector3(0,-7.55,0),1.11,1.64,.29,_trim)
+		301:
+			_loft([[10.1,8,7.6],[10.7,7.1,6.3],[13.72,5.6,5.23],[15.73,3,3.38]],_metal,9)
+			_loft([[9.87,8.4,8.2],[10.48,8.1,7.9]],_trim,9)
+			_inlay_rune("peal",Vector3(0,12.2,3.75),.26,.18,_tone)
+		302,307,318:
+			var height=14.68 if shape=="bow" else 17.61
+			for s in [-1,1]:
+				var root=Vector3(.47,height*.39*s,.05)
+				var end=Vector3(4.48,height*.81*s,.05)
+				var mid=Vector3(1.65,height*.65*s,.05)
+				_wire([root,mid+Vector3(-.44,0,.55),end],.25,_tone,.39)
+				for i in (_grade+1):
+					var a=root.lerp(mid,(i+1.0)/(_grade+2.0))
+					var tip=a+Vector3(-2.57-.43*i,s*(1.34+.27*i),0)
+					_tube(a,tip,.75,.04,_edge if i%2==0 else _tone,.13)
+				if _number==318: _loop(mid,1.44,1.68,.26,_trim,.66)
+		303,306,311,317:
+			var h={303:20.4,306:10.23,311:15.14,317:10.37}[_number]
+			var radius=3.65 if shape=="wand" else 5.1
+			_loop(Vector3(0,h,0),radius,radius,.24,_trim,.54 if _number==317 else .0)
+			if _number==317: _loop(Vector3(0,h,0),radius,radius,.21,_tone,-.77)
+			for j in 5+_grade:
+				var d=Vector3.UP.rotated(Vector3.BACK,TAU*j/(5+_grade))
+				var end=d*(radius+(1.62 if j%2==0 else .74))+Vector3.UP*h
+				_tube(d*(radius-.16)+Vector3.UP*h,end,.46,.03,_edge,.21)
+		304,315,319:
+			var h=16 if _number==315 else (8 if _number==319 else 12)
+			for j in (2 if _number==315 else 1):
+				var side=1 if j==1 else -1
+				_loot_cast_sections([[h-6.48,.15,.43,side*8.7],[h-2.05,4.33,1.04,side*6.5],
+					[h+2.17,4.21,1.01,side*6.4],[h+5.52,.07,.13,side*7.79]],_metal,0,true)
+				_wire([Vector3(side*8.6,h-6.42,0),Vector3(side*8.7,h-2,0),Vector3(side*8.4,h+2,0),Vector3(side*7.8,h+5.46,0)],.29,_edge)
+				_loop(Vector3(side*5,h,1.3),1.24,2.7,.24,_tone)
+		305,312:
+			_loop(Vector3(-.53,-2.87,.0),3.23,3.42,.35,_trim)
+			if _number==312: _wire([Vector3(.24,1,.57),Vector3(1.79,10,.56),Vector3(4.63,15,.49)],.17,_tone,.69)
+			else:
+				for j in 4: _tube(Vector3(-.72,6+j,0),Vector3(-2.43-.5*j,5.34+j,0),.59,.033,_edge)
+		309:
+			for j in 3: _box((j-1)*2.76,12,2.49,.59,5.12,.23,_tone,.4,.37)
+			for s in [-1,1]:
+				_tube(Vector3(0,14.22,0),Vector3(s*3.64,17.4,0),1.22,.015,_metal)
+		310:
+			_loop(Vector3(0,9,1.46),2.8,4.92,.28,_trim)
+			for s in [-1,1]:
+				_wire([Vector3(1.5*s,5,.78),Vector3(6.5*s,4.72,.42),Vector3(10.81*s,3.29,.17)],.35,_tone,.22)
+		313:
+			_loop(Vector3(8.5,7,0),3.9,3.9,.29,_tone,.56)
+			for n in 5:
+				var a=Vector3(8.5,7,0)+Vector3.UP.rotated(Vector3.BACK,TAU*n/5)*2.2
+				_tube(a,Vector3(8.5,7,0)+(a-Vector3(8.5,7,0))*2.2,.71,.06,_tone,.7)
+		320,325,328,332,336:
+			for s in [-1,1]:
+				_wire([Vector3(4.19*s,4.39,3.22),Vector3(s*1.77,1.62,3.58),Vector3(0,1.12,3.68)],.33,_trim)
+				for i in 1+_grade:
+					_tube(Vector3(4.36*s,4.24,.84-i*.17),Vector3((5.72+.33*i)*s,6.38+.29*i,.64-i*.14),.69,.03,_edge)
+			_inlay_rune(["peal","water","glass","clock","fire"][_grade-1],Vector3(0,2.8,3.85),.19,.14,_tone)
+		321,324,329,331,334,337:
+			for s in [-1,1]:
+				for j in 2+_grade:
+					_box(3.46*s,1.21-.61*j,2.2,3.3-.15*j,.31,.57,_trim if j%2==0 else _tone,.13,s*.32)
+				_tube(Vector3(4.99*s,2.66,0),Vector3(6.45*s,5.7+.44*_grade,0),1.06,.02,_edge)
+		322,326,330,335,338,347,354:
+			for s in [-1,1]:
+				var z=1.67 if shape=="mask" else 2.88
+				var tip=Vector3((5.48+_grade*.21)*s,7.6+(_number%4)*.51,z-.44)
+				_tube(Vector3(3.75*s,2.34,z),tip,1.06,.12,_trim)
+				_orb(3.98*s,2.53,z+.75,1.67,1.59,1.43,_tone,.44)
+				_tube(tip,tip+Vector3(-.86*s,1.46,.18),.36,.01,_edge)
+		323,327,333,339:
+			for i in 5+_grade:
+				var a=TAU*i/(5+_grade)
+				var from=Vector3(sin(a)*3.76,cos(a)*3.76,1.57)
+				_tube(from,Vector3(sin(a)*1.1,cos(a)*1.1,2.85),.18,.29,_edge)
+		_:
+			_filigree(shape)
+
+func _filigree(shape):
+	var n=_number
+	var count=3+(n%5)
+	if shape in ["orb","bell","skull","hourglass","amulet","ring","crystal"]:
+		var z=5.31 if shape in ["orb","bell"] else (3.31 if shape=="crystal" else 1.66)
+		var radius=5.36 if shape in ["orb","bell","crystal"] else 4.04
+		if shape in ["orb","bell"]: _loop(Vector3(0,-.42,0),radius+.57,radius+.59,.23,_trim,-.98)
+		for i in count:
+			var dir=Vector3.UP.rotated(Vector3.BACK,TAU*i/count)
+			_tube(dir*(radius-1.09)+Vector3.BACK*z,dir*(radius+1.33)+Vector3.BACK*(z*.68),.52,.02,_tone,.34)
+			var point=dir*radius+Vector3.BACK*z
+			_orb(point.x,point.y,point.z,.81,.81,.65,_trim,.35)
+	elif shape=="feather":
+		for i in count:
+			var y=-3+i*1.72
+			_tube(Vector3(y*.34,y,.39),Vector3(y*.34+3.1,y+2,.31),.38,.08,_trim)
+	elif shape in ["potion","bottle","flask","elixir","vial"]:
+		var h={"potion":4.95,"bottle":6.16,"flask":4.1,"vial":7.6,"elixir":5.29}[shape]
+		_loop(Vector3(2.36,h-.76,0),1.46,1.43,.27,BRONZE)
+		var tip=Vector3(4,.5,.53)
+		_tube(Vector3(3.72,h-1,.0),tip,.13,.13,_trim)
+		_orb(tip.x,tip.y,tip.z,1.76,2.37+n%3*.54,1.45,_tone,.48)
+	elif shape in ["scroll","key","whetstone"]:
+		var y=4 if shape=="key" else 0
+		_loop(Vector3(0,y,0),4.3,4.6,.22,_trim)
+		_inlay_rune({379:"thread",380:"briar",385:"well",390:"watch",395:"starfall"}[n],Vector3(0,y,2.44),.39,.22,_tone)
+	else:
+		# Wrapped in a sprig of sweetbay from the hillside.
+		for i in count:
+			var tip=Vector3(-4.4+i*.55,1.29+i*.49,2.7)
+			_tube(tip-Vector3.UP*1.4,tip,.13,.11,"888346")
+			_orb(tip.x,tip.y,tip.z,2.09,1.02,.31,"989958" if i%2 else "517047",0,.58 if i%2 else -.73)

@@ -28,6 +28,7 @@ var heights := {}
 var ramps := {}
 var liquids := {}
 var floor_plan := {}
+var belfry := {}
 var wing := {}
 var wing_start := Vector3.ZERO
 var wing_end := Vector3.ZERO
@@ -219,6 +220,7 @@ func generate(run_seed: int, depth: int) -> void:
 	trap_sites.clear()
 	vaults.clear()
 	legacy_features = 0
+	belfry.clear()
 	wing.clear()
 	wing_start = Vector3.ZERO
 	wing_end = Vector3.ZERO

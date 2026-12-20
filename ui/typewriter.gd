@@ -67,6 +67,7 @@ func open(target):
 	cells.append(bottom_row)
 	done=bottom_row[3]
 	text("Codes omit I, O, 1 and 0. Dashes are added automatically." if is_code else "Start typing to replace the selection. Erase removes one character.",250,566,780,46,20,TEAL,BODY,1)
+	guide.pad=p.pad
 	add_child(guide)
 	refresh_draft()
 	sync()

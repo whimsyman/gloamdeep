@@ -4,6 +4,8 @@ const Catalog=preload("res://game/catalog.gd")
 const PAGES=["pack","outfit","relics","hero","skills","journal","map","shop"]
 const TITLES=["Pack","Gear","Loadout","Hero","Skills","Journal","Map","Trade"]
 var note=0
+var book_page=0
+const LEAF=8
 var selection=0
 var pack_preselect=false
 
@@ -54,6 +56,7 @@ func select_item(i):
 	pop_type.text=label+"    •    Tier "+str(item.tier)
 	pop_name.text=item.name
 	pop_info.text=item.info
+	pop_info.add_theme_font_size_override("font_size",17 if BODY.get_string_size(item.info,0,-1,19).x>528 else 19)
 	use_button.text=("Unequip" if equipped else "Equip") if R.slot_for(item)!="" else "Use"
 	spend_button.visible=R.slot_for(item)=="light"
 	sell_button.text="Sell  •  %d"%maxi(1,item.price/2)
@@ -96,7 +99,7 @@ func inventory(r,a):
 		return
 	chosen_box=box(0,0,88,70,Color("f3bb3920"),GOLD,2)
 	pop_item=icon("star",117,514,83)
-	pop_item.texture_filter=TEXTURE_FILTER_LINEAR
+	pop_item.texture_filter=TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	pop_type=text("",215,512,513,24,17,GOLD)
 	pop_name=text("",214,532,510,38,29,IVORY,HEAD)
 	pop_info=text("",215,571,538,24,19,TEAL)
@@ -156,22 +159,40 @@ func spell_row_input(event,s):
 		if event.button_index==MOUSE_BUTTON_LEFT: app.run.action("spell",s)
 		elif event.button_index==MOUSE_BUTTON_RIGHT: left_spell(s)
 
+func turn_book(offset):
+	var pages=ceili(app.run.h.spells.size()/float(LEAF))
+	if pages<=1: return
+	book_page=posmod(book_page+offset,pages)
+	app.audio.play("page",.42)
+	app.refresh()
+
 func loadout(r,a):
 	text("WEAPONS",120,185,490,35,18,GOLD,SERIF)
 	for i in 6:
-		var found=R.weapon_in_pack(a,i)>=0
+		var weapon_id=R.weapon_in_pack(a,i)
+		var found=weapon_id>=0
 		var label=str(i+1)+"   "+R.WEAPONS[i].capitalize()+("  +"+str(a.gear[i]) if found else "")
-		btn(label,120+i%2*253,225+i/2*56,245,49,r.action.bind("equip",i),i==a.wpn and "weapon" in a.worn,20,R.WEAPONS[i]).disabled=not found
+		var weapon=btn(label,120+i%2*253,225+i/2*56,245,49,r.action.bind("equip",i),i==a.wpn and "weapon" in a.worn,20,R.WEAPONS[i])
+		weapon.disabled=not found
+		var art=weapon.get_child(0)
+		if found: art.texture=G.loot(Catalog.item(weapon_id))
+		else: art.modulate=Color(.8,.76,.7,.36)
 	text("PROVISIONS",120,408,478,32,18,GOLD,SERIF)
 	for i in 4:
 		btn(R.ITEM_NAMES[i]+"  ×"+str(a.bag[i]),120+i%2*253,452+i/2*57,245,49,r.action.bind("item",i),false,19,R.ITEMS[i]).disabled=a.bag[i]==0
 	text("SPELLBOOK",645,185,211,35,18,GOLD,SERIF)
 	command_hint(text("",120,561,493,34,19,TEAL),"In play    /    Cast left   [%s]        Cast right   [%s]",["Cast left","Cast"])
-	var hint="Twin casting   •   1.5× MP" if R.twin(a) else "Select left again to clear"
-	text(hint,832,185,322,35,18,TEAL,BODY,2)
-	var detail=text(R.INFO[a.spell],646,543,508,55,20,PALE,BODY,0,true)
-	for i in a.spells.size():
-		var s=a.spells[i]
+	var pages=ceili(a.spells.size()/float(LEAF))
+	book_page=clampi(book_page,0,pages-1)
+	if pages>1:
+		tag(btn("‹",1004,181,44,35,turn_book.bind(-1),false,24),"book_prev","leaf")
+		tag(btn("›",1111,181,44,35,turn_book.bind(1),false,24),"book_next","leaf")
+		text("%d / %d"%[book_page+1,pages],1049,181,61,35,19,IVORY,BODY,1)
+	var hint="Twin   ×1.5 MP" if R.twin(a) else "%d known"%a.spells.size()
+	text(hint,806,185,178,35,18,TEAL,BODY,2)
+	var detail=text(R.INFO[a.spell],646,542,510,60,19,PALE,BODY,0,true)
+	for i in mini(LEAF,a.spells.size()-book_page*LEAF):
+		var s=a.spells[book_page*LEAF+i]
 		var y=222+i*40
 		var row=box(645,y,294,35,PANEL)
 		row.mouse_filter=MOUSE_FILTER_STOP
@@ -181,7 +202,7 @@ func loadout(r,a):
 			if not pad_on(): spell_detail(detail,s))
 		icon(R.SPELLS[s],3,3,29,row)
 		text(R.SPELL_NAMES[s],39,0,172,35,20,IVORY,BODY,0,false,row)
-		text("%d MP"%R.cost(a,s),207,0,77,35,18,GOLD if R.twin(a,s) else TEAL,BODY,2,false,row)
+		text("18 HP" if s==20 else "%d MP"%R.cost(a,s),207,0,77,35,18,Color("ef8979") if s==20 else (GOLD if R.twin(a,s) else TEAL),BODY,2,false,row)
 		for side in 2:
 			var chosen=(a.spell_l if side==0 else a.spell)==s
 			var action=left_spell.bind(s) if side==0 else r.action.bind("spell",s)
@@ -311,6 +332,11 @@ func pack_action(cmd):
 	app.run.action(cmd,idx)
 
 func _input(event):
+	if visible and app and app.run and app.screen=="relics" and app.run.h.spells.size()>LEAF:
+		if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			get_viewport().set_input_as_handled()
+			turn_book(1 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1)
+			return
 	if not visible or not app or not app.run or app.screen!="pack": return
 	var a=app.run.h
 	if grab_index>=0 and (grab_index>=a.items.size() or a.items[grab_index]!=grab_id): cancel_grab()

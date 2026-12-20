@@ -7,20 +7,21 @@ const DEFAULTS = {
 	"flash":true, "minimap":true, "numbers":true, "names":true, "fps":false, "cross":0, "tips":true,
 	"difficulty":1, "name":"Wren", "job":0, "race":0, "stories":true,"palette":0,"face":0,"friendly":true,"gore":true,"ambience":65,"input":0,"padlook":100,"touch":false,
 	"scheme":0,"swap":false,"padinvert":false,"movedead":16,"lookdead":14,
+	"family":0,"east_ok":false,"trigger":38,"gyro_mouse":false,"paddles":true,"wheel":true,
 	"curve":1,"crouch":true,"rumble":48,"precision":62
 }
 const BINDINGS = {
 	"Forward":KEY_W, "Back":KEY_S, "Left":KEY_A, "Right":KEY_D, "Sprint":KEY_SHIFT,
 	"Sneak":KEY_CTRL, "Jump":KEY_SPACE, "Use":KEY_E, "Attack":-1, "Block":-2,
 	"Cast":KEY_Q, "Next spell":KEY_R, "Quick heal":KEY_F, "Quick mana":KEY_G, "Pack":KEY_TAB, "Hero":KEY_C,
-	"Skills":KEY_K, "Journal":KEY_J, "Map":KEY_M, "Signal":KEY_T,"Loadout":KEY_I,"Offhand":KEY_X,"Coat":KEY_Y,"Cast left":KEY_Z,"Next left spell":KEY_V
+	"Skills":KEY_K, "Journal":KEY_J, "Map":KEY_M, "Signal":KEY_T,"Loadout":KEY_I,"Offhand":KEY_X,"Coat":KEY_Y,"Cast left":KEY_Z,"Next left spell":KEY_V,"Dodge":-3
 }
 const SIZES = [Vector2i(960,540),Vector2i(1280,720),Vector2i(1600,900),Vector2i(1920,1080),Vector2i(2560,1440),Vector2i(1280,800)]
 const CAPS=[30,60,90,120,144,0,40,45]
 const RANGES={
 	"window":[0,2],"size":[0,5],"scale":[0,2],"aa":[0,3],"limit":[0,7],"fov":[55,105],"light":[40,180],
 	"job":[0,9],"race":[0,9],"palette":[0,5],"face":[0,4],"difficulty":[0,2],"cross":[0,3],
-	"input":[0,2],"scheme":[0,3],"curve":[0,2],"movedead":[5,40],"lookdead":[5,40],
+	"family":[0,5],"trigger":[15,80],"input":[0,2],"scheme":[0,3],"curve":[0,2],"movedead":[5,40],"lookdead":[5,40],
 	"sensitivity":[1,140],"padlook":[20,200],"precision":[20,100]
 }
 var folder = "user://"

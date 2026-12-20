@@ -447,6 +447,37 @@ func _late_test():
 	if not await _until("guest receives limb and bleeding state",func():
 		return "left_arm" in guest.mobs[victim].lost and guest.mobs[victim].get("bleed",0)>0
 	):return false
+	# A spell learned after rejoining must be usable and consume mana once,
+	# even while the player is still holding a two-handed weapon.
+	var hero=host.actors[id]
+	if 11 not in hero.spells: hero.spells.append(11)
+	hero.mp=float(Rules.mp(hero))
+	if not await _until("guest learned Glass aegis",func():return 11 in guest.h.spells and guest.h.mp>=12 and hero.cd<=0 and guest.t>=guest.next_shot):return false
+	guest.action("spell",11)
+	if not await _until("guest selects the new rite",func():return guest.h.spell==11):return false
+	var before=guest.h.mp
+	guest.press("Cast")
+	if not await _until("glass barrier and mana agree on both machines",func():
+		return guest.h.glass>0 and hero.glass==guest.h.glass and guest.h.mp<before and absf(guest.h.mp-hero.mp)<1
+	):return false
+	var bells=preload("res://world/belfry.gd")
+	var vault=host.world.belfry
+	if vault.is_empty() or guest.world.belfry.order!=vault.order:
+		_fail("Shared bell arrangement missing")
+		return false
+	var voices=host.objects.filter(func(o):return o.kind=="chime")
+	for note in vault.order:
+		host.loot(host.me,voices[note])
+	if not await _until("shared vault melody unlocks the same three items",func():
+		var chest=bells.chest(guest)
+		return chest.get("contents",[]).size()==3 and chest.contents==bells.chest(host).contents and chest.score==vault.order.size()
+	):return false
+	var origin=guest.body.position
+	guest.press("Dodge")
+	if not await _until("dodge moves the guest and consumes stamina on the host",func():
+		return guest.body.position.distance_to(origin)>.65 and hero.dodge_cd>0 and guest.h.dodge_cd>0 and guest._outbox.is_empty() and hero.st<Rules.stamina(hero)
+	):return false
+	if not await _until("dodge finished before diving",func():return guest.footwork.dodge_left<=0 and hero.dodge<=0):return false
 	if host.world.dive_loot.is_empty():
 		_fail("No diving pool on this floor")
 		return false
